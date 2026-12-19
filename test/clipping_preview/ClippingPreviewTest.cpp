@@ -262,8 +262,8 @@ TEST(SelectionGeometry, FullPageAndCrossPageRangesLeaveEachVisibleHandleFree) {
   const Rect safe{18, 12, 740, 440};
   const Rect start{25, 50, 24, 24};
   const Rect end{690, 428, 24, 24};
-  for (const auto& handles : {std::pair{start, end}, std::pair{end, start}, std::pair{Rect{}, end},
-                              std::pair{start, Rect{}}}) {
+  for (const auto& handles :
+       {std::pair{start, end}, std::pair{end, start}, std::pair{Rect{}, end}, std::pair{start, Rect{}}}) {
     const auto layout = selectionGeometry::toolbar(safe, safe, handles.first, handles.second, 520, 64, 80, 10);
     EXPECT_EQ(layout.box.height, 144);
     EXPECT_GE(layout.box.y, safe.y);

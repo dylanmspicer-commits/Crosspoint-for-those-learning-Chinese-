@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "activities/Activity.h"
+#include "clippings/SelectionGeometry.h"
 #include "components/OptionPopup.h"
 #include "components/themes/BaseTheme.h"
 #include "util/DictionarySet.h"
@@ -69,7 +70,6 @@ class ClipSelectionActivity final : public Activity {
   size_t pageCount() const { return borrowedPages.empty() ? pages.size() : borrowedPages.size(); }
   const Page& pageAt(size_t index) const { return *(borrowedPages.empty() ? pages[index] : borrowedPages[index]); }
   bool isLookup() const { return mode != Mode::Clip; }
-  int actionAt(int x, int y) const;
   std::span<const ClippingResult::Action> selectionActions() const;
   // True when the selection is a short run of Chinese characters, worth a Save Word button.
   bool selectionIsWord() const;
@@ -94,17 +94,12 @@ class ClipSelectionActivity final : public Activity {
   void loopButtons();
   bool handleButtons(uint8_t buttons);
   Rect handleRect(int index, bool start) const;
-  Rect actionRect() const;   // the buttons
-  Rect toolbarRect() const;  // preview line and buttons together
-  Rect previewRect() const;
-  int previewHeight() const;
-  // One-line gloss of the selection from the dictionaries, shown above the buttons.
+  selectionGeometry::Toolbar toolbar() const;
   void refreshPreview();
   // Refreshes the preview when the selection changed since it was made.
   void syncPreview();
   // Opens the dictionaries once; false when none is set or one still needs indexing.
   bool readyDictionaries();
-  int selectionTop() const;
   int textOffset() const;
   int textXOffset() const;
   void cancel();
@@ -157,7 +152,8 @@ class ClipSelectionActivity final : public Activity {
   DictionarySet dictionaries;
   bool dictionariesChecked = false;
   bool dictionariesReady = false;
-  std::string preview;
+  std::vector<std::string> preview;
+  int previewWidth = 0;
   int previewRangeStart = -1;  // selection the preview was made for
   int previewSelected = -1;
 };

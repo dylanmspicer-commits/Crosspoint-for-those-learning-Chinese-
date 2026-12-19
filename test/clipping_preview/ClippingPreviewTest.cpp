@@ -9,6 +9,7 @@
 #include "ClippingStore.h"
 #include "clippings/ClippingPreview.h"
 #include "clippings/ClippingText.h"
+#include "clippings/DictionaryPreview.h"
 #include "clippings/SelectionGeometry.h"
 
 namespace {
@@ -178,18 +179,57 @@ TEST(SelectionGeometry, SinglePressSelectsTwoWordsInEitherReadingDirection) {
   EXPECT_EQ(selectionGeometry::horizontalIndex(0, 0, false, true), -1);
 }
 
-TEST(SelectionGeometry, ToolbarOverlaysAtTopAndStaysInsideEveryOrientedSafeArea) {
+TEST(DictionaryPreview, SkipsLabelsAndKeepsPinyinAndMeanings) {
+  const std::string entry = "\x02\x01label\n图书馆\ntúshūguǎn\nlibrary\nreading room";
+  const auto text = dictionaryPreview::summary(entry, "图书馆", 1, 2);
+  EXPECT_EQ(text, "túshūguǎn · library · reading room");
+  EXPECT_EQ(dictionaryPreview::summary("图书馆\n[tú shū guǎn] library", "图书馆", 1, 2), "[tú shū guǎn] library");
+  EXPECT_TRUE(dictionaryPreview::summary("\n\x01label\nword\n", "word", 1, 2).empty());
+}
+
+TEST(DictionaryPreview, MakesRoomForTheSenseAfterPronunciationAndForms) {
+  const std::string header = "took UK US [tʊk] [tooks tooking tooked]";
+  EXPECT_EQ(dictionaryPreview::summary(header + "\npast tense of take", "took", 1, 2), "past tense of take");
+  EXPECT_EQ(dictionaryPreview::summary(header + " past tense of take", "took", 1, 2), "past tense of take");
+  EXPECT_EQ(dictionaryPreview::summary(header, "took", 1, 2), header);
+  EXPECT_EQ(dictionaryPreview::summary("UK US [missing", "took", 1, 2), "UK US [missing");
+}
+
+TEST(DictionaryPreview, UsesMoreThanTheSavedGlossAndStopsAtAUtf8Boundary) {
+  const auto text = dictionaryPreview::summary(std::string(252, 'a') + "阅读中文", "word", 1, 2);
+  EXPECT_EQ(text, std::string(252, 'a') + ELLIPSIS);
+  EXPECT_LE(text.size(), dictionaryPreview::MAX_BYTES);
+}
+
+TEST(DictionaryPreview, LongThirdSenseDoesNotRequireAnEntrySizedCopy) {
+  const std::string entry = "túshūguǎn\nlibrary\n" + std::string(16384, 'x');
+  const auto text = dictionaryPreview::summary(entry, "图书馆", 1, 2);
+  EXPECT_TRUE(text.starts_with("túshūguǎn · library · xxx"));
+  EXPECT_TRUE(text.ends_with(ELLIPSIS));
+  EXPECT_LE(text.size(), dictionaryPreview::MAX_BYTES);
+  EXPECT_EQ(vocabText::sanitize("a  b\t中文" + entry, 6), "a b");
+  EXPECT_EQ(vocabText::sanitize("a  b\t中文" + entry, 7), "a b 中");
+}
+
+TEST(SelectionGeometry, ToolbarClearsHandlesInsideEveryOrientedSafeArea) {
   for (const Rect safe :
        {Rect{12, 20, 456, 744}, Rect{20, 12, 744, 456}, Rect{8, 32, 456, 744}, Rect{32, 8, 744, 456}}) {
     for (const int top : {safe.y, safe.y + 40, safe.y + safe.height / 2, safe.y + safe.height - 80}) {
-      const Rect actions = selectionGeometry::actions(safe, top, 64, 10);
+      const Rect selection{100, top, 90, 38};
+      const Rect start{76, top + 38, 24, 24};
+      const Rect end{190, top + 38, 24, 24};
+      const auto layout = selectionGeometry::toolbar(safe, selection, start, end, 400, 64, 80, 10);
+      const Rect actions = layout.buttons;
+      EXPECT_EQ(layout.box.height, 144);
+      EXPECT_GE(layout.box.y, safe.y);
+      EXPECT_EQ(actions.y, layout.box.y + 80);
       EXPECT_GE(actions.y, safe.y);
       EXPECT_LE(actions.x + actions.width, safe.x + safe.width);
       EXPECT_LE(actions.y + actions.height, safe.y + safe.height);
-      if (top >= safe.y + 74)
+      if (top >= safe.y + 154)
         EXPECT_LE(actions.y + actions.height, top - 10);
       else
-        EXPECT_EQ(actions.y, safe.y);
+        EXPECT_GE(layout.box.y, end.y + end.height + 10);
       for (int i = 0; i < 3; ++i) {
         const Rect button = selectionGeometry::button(actions, i, 8);
         EXPECT_EQ(selectionGeometry::actionAt(actions, 8, button.x, button.y), i);
@@ -206,12 +246,47 @@ TEST(SelectionGeometry, ToolbarOverlaysAtTopAndStaysInsideEveryOrientedSafeArea)
 
 TEST(SelectionGeometry, FirstButtonFollowsStartHandleUntilScreenEdge) {
   const Rect safe{12, 20, 456, 744};
-  const Rect row = selectionGeometry::actions(safe, 200, 48, 10, 260, 92);
+  const auto buttons = [&](const int x) {
+    const Rect handle{x, 240, 24, 24};
+    return selectionGeometry::toolbar(safe, Rect{x, 200, 50, 40}, handle, handle, 260, 48, 0, 10).buttons;
+  };
+  const Rect row = buttons(92);
   EXPECT_EQ(selectionGeometry::button(row, 0, 8).x, 100);
-  const Rect atRight = selectionGeometry::actions(safe, 200, 48, 10, 260, 420);
+  const Rect atRight = buttons(420);
   EXPECT_EQ(atRight.x + atRight.width, safe.x + safe.width);
-  const Rect atLeft = selectionGeometry::actions(safe, 200, 48, 10, 260, 0);
+  const Rect atLeft = buttons(0);
   EXPECT_EQ(atLeft.x, safe.x);
+}
+
+TEST(SelectionGeometry, FullPageAndCrossPageRangesLeaveEachVisibleHandleFree) {
+  const Rect safe{18, 12, 740, 440};
+  const Rect start{25, 50, 24, 24};
+  const Rect end{690, 428, 24, 24};
+  for (const auto& handles : {std::pair{start, end}, std::pair{end, start}, std::pair{Rect{}, end},
+                              std::pair{start, Rect{}}}) {
+    const auto layout = selectionGeometry::toolbar(safe, safe, handles.first, handles.second, 520, 64, 80, 10);
+    EXPECT_EQ(layout.box.height, 144);
+    EXPECT_GE(layout.box.y, safe.y);
+    EXPECT_LE(layout.box.y + layout.box.height, safe.y + safe.height);
+    for (const Rect handle : {handles.first, handles.second}) {
+      if (!handle.height) continue;
+      EXPECT_TRUE(layout.box.y >= handle.y + handle.height + 10 || layout.box.y + layout.box.height + 10 <= handle.y);
+    }
+    for (int i = 0; i < 4; ++i) {
+      const Rect button = selectionGeometry::button(layout.buttons, i, 8, 4);
+      EXPECT_EQ(selectionGeometry::actionAt(layout.buttons, 8, button.x, button.y, 4), i);
+    }
+  }
+}
+
+TEST(SelectionGeometry, DropsPreviewBeforeCoveringEitherHandle) {
+  const Rect safe{0, 0, 460, 340};
+  const Rect start{80, 90, 24, 24};
+  const Rect end{350, 220, 24, 24};
+  const auto layout = selectionGeometry::toolbar(safe, safe, start, end, 440, 64, 100, 8);
+  EXPECT_EQ(layout.box.height, 64);
+  EXPECT_GE(layout.buttons.y, 122);
+  EXPECT_LE(layout.buttons.y + layout.buttons.height, 212);
 }
 
 TEST(SelectionGeometry, VerticalDragFindsTheNextLineAcrossWhitespace) {

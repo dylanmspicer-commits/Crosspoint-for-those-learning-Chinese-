@@ -70,6 +70,8 @@ inline std::string sanitize(const std::string_view text, const size_t maxBytes) 
     if (space) out.push_back(' ');
     space = false;
     out.push_back(c);
+    // One byte past the limit lets truncateUtf8 detect a split character without copying the rest of the entry.
+    if (out.size() > maxBytes) break;
   }
   truncateUtf8(out, maxBytes);
   while (!out.empty() && out.back() == ' ') out.pop_back();

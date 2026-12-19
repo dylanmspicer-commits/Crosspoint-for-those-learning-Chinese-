@@ -16,13 +16,13 @@
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
-#include "VocabStore.h"
 #include "activities/ActivityResult.h"
 #include "clippings/ClippingText.h"
-#include "clippings/SelectionGeometry.h"
+#include "clippings/DictionaryPreview.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
 #include "util/DictionarySet.h"
+#include "util/HtmlToPlainText.h"
 #include "util/VocabText.h"
 #include "util/WordDetect.h"
 #include "util/WordSelectionInput.h"
@@ -577,20 +577,23 @@ void ClipSelectionActivity::loop() {
   }
   if (!touchDragSelecting && mappedInput.wasScreenTapped(touchX, touchY)) {
     if (rangeStart >= 0) {
-      const int action = actionAt(touchX, touchY);
-      if (action >= 0) {
-        confirmSelection(selectionActions()[action]);
-        return;
-      }
-      // The preview line is part of the toolbar: a tap on it keeps the selection.
-      if (!preview.empty() && selectionGeometry::contains(previewRect(), touchX, touchY)) return;
       const int first = std::min(rangeStart, selected);
       const int last = std::max(rangeStart, selected);
       const bool onStart = words[first].pageOffset == currentPageOffset &&
                            selectionGeometry::contains(handleRect(first, true), touchX, touchY);
       const bool onEnd = words[last].pageOffset == currentPageOffset &&
                          selectionGeometry::contains(handleRect(last, false), touchX, touchY);
-      if (!onStart && !onEnd && !selectionContains(touchX, touchY)) cancel();
+      if (onStart || onEnd) return;
+      const auto layout = toolbar();
+      if (selectionGeometry::contains(layout.box, touchX, touchY)) {
+        const auto actions = selectionActions();
+        const int padding = UITheme::getInstance().getMetrics().menuSpacing;
+        const int action =
+            selectionGeometry::actionAt(layout.buttons, padding, touchX, touchY, static_cast<int>(actions.size()));
+        if (action >= 0) confirmSelection(actions[action]);
+        return;
+      }
+      if (!selectionContains(touchX, touchY)) cancel();
     } else {
       const int hit = wordAt(touchX, touchY);
       if (hit < 0) {
@@ -607,8 +610,11 @@ void ClipSelectionActivity::loop() {
     if (mappedInput.isScreenTouchHeld(touchX, touchY)) {
       const int deltaX = touchX - touchDragStartX;
       const int deltaY = touchY - touchDragStartY;
-      touchDragHasMoved = touchDragHasMoved || deltaX >= TOUCH_DRAG_MOVEMENT_PX || deltaX <= -TOUCH_DRAG_MOVEMENT_PX ||
-                          deltaY >= TOUCH_DRAG_MOVEMENT_PX || deltaY <= -TOUCH_DRAG_MOVEMENT_PX;
+      if (!touchDragHasMoved) {
+        if (std::abs(deltaX) < TOUCH_DRAG_MOVEMENT_PX && std::abs(deltaY) < TOUCH_DRAG_MOVEMENT_PX) return;
+        touchDragHasMoved = true;
+        requestUpdate();
+      }
 
       const int hit = dragWordAt(touchX + dragOffsetX, touchY + dragOffsetY);
       if (hit >= 0) {
@@ -636,21 +642,18 @@ void ClipSelectionActivity::loop() {
     touchDragSelecting = false;
     touchDragHasMoved = false;
     touchDragPageEndIndex = -1;
-    refreshPreview();
+    syncPreview();
     requestUpdate();
     return;
   } else if (mappedInput.wasScreenTouchPressed(touchX, touchY)) {
     if (rangeStart >= 0) {
-      if (actionAt(touchX, touchY) >= 0) return;
       const int first = std::min(rangeStart, selected);
       const int last = std::max(rangeStart, selected);
       for (int endpoint = 0; endpoint < 2; ++endpoint) {
         const int index = endpoint == 0 ? first : last;
         if (words[index].pageOffset != currentPageOffset) continue;
         const Rect handle = handleRect(index, endpoint == 0);
-        if (touchX < handle.x || touchX >= handle.x + handle.width || touchY < handle.y ||
-            touchY >= handle.y + handle.height)
-          continue;
+        if (!selectionGeometry::contains(handle, touchX, touchY)) continue;
         selected = index;
         rangeStart = endpoint == 0 ? last : first;
         dragOffsetX = words[index].x + words[index].width / 2 - touchX;
@@ -750,21 +753,6 @@ Rect ClipSelectionActivity::handleRect(const int index, const bool start) const 
               std::clamp(word.y + textOffset() + word.height, safe.y, safe.y + safe.height - size), size, size};
 }
 
-int ClipSelectionActivity::selectionTop() const {
-  const int first = std::min(rangeStart, selected);
-  const int last = std::max(rangeStart, selected);
-  int top = renderer.getScreenHeight();
-  for (int i = first; i <= last; ++i) {
-    if (words[i].pageOffset == currentPageOffset) top = std::min(top, static_cast<int>(words[i].y));
-  }
-  return top;
-}
-
-int ClipSelectionActivity::actionAt(const int x, const int y) const {
-  return selectionGeometry::actionAt(actionRect(), UITheme::getInstance().getMetrics().menuSpacing, x, y,
-                                     static_cast<int>(selectionActions().size()));
-}
-
 std::span<const ClippingResult::Action> ClipSelectionActivity::selectionActions() const {
   if (mode == Mode::DefinitionLookup) return DEFINITION_ACTIONS;
   return selectionIsWord() ? std::span<const ClippingResult::Action>(CHINESE_READER_ACTIONS)
@@ -790,11 +778,13 @@ bool ClipSelectionActivity::readyDictionaries() {
 }
 
 void ClipSelectionActivity::syncPreview() {
-  if (rangeStart != previewRangeStart || selected != previewSelected) refreshPreview();
+  // Grabbing the other handle swaps endpoints without changing the selected text.
+  if (std::minmax(rangeStart, selected) != std::minmax(previewRangeStart, previewSelected)) refreshPreview();
 }
 
 void ClipSelectionActivity::refreshPreview() {
   preview.clear();
+  previewWidth = 0;
   previewRangeStart = rangeStart;
   previewSelected = selected;
   if (mode == Mode::DefinitionLookup || !mappedInput.hasTouch() || rangeStart < 0) return;
@@ -810,7 +800,29 @@ void ClipSelectionActivity::refreshPreview() {
     word = Dictionary::cleanWord(text.c_str());
   }
   if (word.empty() || !readyDictionaries()) return;
-  preview = VocabStore::glossFor(dictionaries, word);
+  std::string definition;
+  std::string headword;
+  if (!dictionaries.lookupFirst(word.c_str(), definition, headword)) return;
+  // HTML conversion reserves the input size. Leave space for the renderer's wrapping scratch strings too.
+  const size_t htmlBytes = dictionaries.definitionsAreHtml() ? definition.size() + 1 : 0;
+  const auto heap = HalMemory::getDefaultHeap();
+  const size_t largest = std::max(htmlBytes, 2 * dictionaryPreview::MAX_BYTES + 8);
+  if (heap.freeBytes < htmlBytes + 4096 || heap.largestBlockBytes < largest) {
+    LOG_ERR("CLIP", "Low heap for dictionary preview");
+    return;
+  }
+  if (htmlBytes) definition = htmlToPlainText(definition, DICTIONARY_PLAIN_HEADWORD_MARKER);
+  const int font = uiScaleSpec().smallFontId;
+  const int padding = UITheme::getInstance().getMetrics().menuSpacing;
+  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+  const int maxWidth = std::min(safe.width - padding * 4, renderer.getLineHeight(font) * 24);
+  // Release the full entry before wrapping. Keep only the visible lines for redraws and tap handling.
+  const auto& entryWord = headword.empty() ? word : headword;
+  definition =
+      dictionaryPreview::summary(definition, entryWord, DICTIONARY_PLAIN_HEADWORD_MARKER, DICTIONARY_SECTION_MARKER);
+  renderer.prewarmFallbackText(font, definition.c_str());
+  preview = renderer.wrappedText(font, definition.c_str(), maxWidth, dictionaryPreview::MAX_LINES);
+  for (const auto& line : preview) previewWidth = std::max(previewWidth, renderer.getTextWidth(font, line.c_str()));
 }
 
 std::string ClipSelectionActivity::sentenceAround(const int first, const int last) const {
@@ -876,71 +888,61 @@ void ClipSelectionActivity::highlightSpan(const int index, const bool trimLeft, 
   width = std::clamp(right, kept + 1, fullWidth) - kept;
 }
 
-Rect ClipSelectionActivity::actionRect() const {
-  const Rect toolbar = toolbarRect();
-  const int stripHeight = previewHeight();
-  return Rect{toolbar.x, toolbar.y + stripHeight, toolbar.width, toolbar.height - stripHeight};
-}
-
-Rect ClipSelectionActivity::previewRect() const {
-  const Rect toolbar = toolbarRect();
-  return Rect{toolbar.x, toolbar.y, toolbar.width, previewHeight()};
-}
-
-int ClipSelectionActivity::previewHeight() const {
-  if (preview.empty()) return 0;
-  return renderer.getLineHeight(fontId) + UITheme::getInstance().getMetrics().menuSpacing * 2;
-}
-
-Rect ClipSelectionActivity::toolbarRect() const {
-  Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+selectionGeometry::Toolbar ClipSelectionActivity::toolbar() const {
+  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
   const auto& metrics = UITheme::getInstance().getMetrics();
-  int top, right, bottom, left;
-  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
-  const int rightEdge = std::min(safe.x + safe.width, renderer.getScreenWidth() - right);
-  const int bottomEdge = std::min(safe.y + safe.height, renderer.getScreenHeight() - bottom);
-  safe.x = std::max(safe.x, left);
-  safe.y = std::max(safe.y, top) + std::max(metrics.topPadding, metrics.verticalSpacing);
-  safe.width = rightEdge - safe.x;
-  safe.height = bottomEdge - safe.y;
+  const int padding = metrics.menuSpacing;
   const int font = uiScaleSpec().smallFontId;
+  const int line = renderer.getLineHeight(font);
   const auto actions = selectionActions();
+  const int count = static_cast<int>(actions.size());
   int labelWidth = 0;
   for (const auto action : actions) labelWidth = std::max(labelWidth, renderer.getTextWidth(font, actionLabel(action)));
-  const int padding = metrics.menuSpacing;
-  const int count = static_cast<int>(actions.size());
-  const int buttonsWidth = std::min(safe.width, count * (labelWidth + padding * 2) + padding * (count + 1));
-  const int lines = labelWidth > (buttonsWidth - padding * (count + 1)) / count ? 2 : 1;
-  const int height = std::max(36, renderer.getLineHeight(font) * lines + padding * 2);
-  // Widen for the preview line, up to the screen width; a longer one is cut with "…".
-  int width = buttonsWidth;
-  if (!preview.empty()) {
-    width = std::max(width, std::min(safe.width, renderer.getTextWidth(fontId, preview.c_str()) + padding * 4));
-  }
-  int first = std::min(rangeStart, selected);
+  const int buttonsWidth = count * (labelWidth + padding * 2) + padding * (count + 1);
+  const int width = std::min(safe.width, std::max(buttonsWidth, previewWidth + padding * 4));
+  const int lines = labelWidth > (width - padding * (count + 1)) / count ? 2 : 1;
+  const int buttonsHeight = std::max(36, line * lines + padding * 2) + padding * 2;
+  const int previewHeight = preview.empty() ? 0 : static_cast<int>(preview.size()) * line + padding * 2;
+
+  const int first = std::min(rangeStart, selected);
   const int last = std::max(rangeStart, selected);
-  while (first < last && words[first].pageOffset < currentPageOffset) ++first;
-  return selectionGeometry::actions(safe, selectionTop(), height + padding * 2 + previewHeight(),
-                                    metrics.verticalSpacing, width, words[first].x - padding);
+  int visible = first;
+  while (visible < last && words[visible].pageOffset < currentPageOffset) ++visible;
+  int top = words[visible].y;
+  int bottom = top + words[visible].height;
+  for (int i = visible + 1; i <= last && words[i].pageOffset == currentPageOffset; ++i) {
+    top = std::min(top, static_cast<int>(words[i].y));
+    bottom = std::max(bottom, words[i].y + words[i].height);
+  }
+  const Rect selection{words[visible].x - padding, top, 0, bottom - top};
+  const Rect start = words[first].pageOffset == currentPageOffset ? handleRect(first, true) : Rect{};
+  const Rect end = words[last].pageOffset == currentPageOffset ? handleRect(last, false) : Rect{};
+  return selectionGeometry::toolbar(safe, selection, start, end, width, buttonsHeight, previewHeight,
+                                    metrics.verticalSpacing);
 }
 
 void ClipSelectionActivity::drawActions() const {
-  if (!preview.empty()) {
+  const auto layout = toolbar();
+  const Rect box = layout.box;
+  if (!box.height) return;
+  if (layout.buttons.y > box.y) {
     const auto& metrics = UITheme::getInstance().getMetrics();
-    const Rect strip = previewRect();
     const int padding = metrics.menuSpacing;
-    const Rect box{strip.x + padding, strip.y + padding / 2, strip.width - padding * 2, strip.height - padding};
+    const int font = uiScaleSpec().smallFontId;
     renderer.fillRoundedRect(box.x, box.y, box.width, box.height, metrics.controlRadius, Color::White);
     renderer.drawRoundedRect(box.x, box.y, box.width, box.height, 1, metrics.controlRadius, true);
-    // Drawn in the reading font: the line mixes pinyin, English and Chinese.
-    const std::string line = renderer.truncatedText(fontId, preview.c_str(), box.width - padding * 2);
-    renderer.getFontCacheManager()->prewarmCache(fontId, line.c_str(), 0x01);
-    renderer.drawText(fontId, box.x + padding, box.y + (box.height - renderer.getLineHeight(fontId)) / 2, line.c_str());
+    int y = box.y + padding;
+    for (const auto& line : preview) {
+      renderer.getFontCacheManager()->prewarmCache(font, line.c_str(), 0x01);
+      renderer.drawText(font, box.x + padding * 2, y, line.c_str());
+      y += renderer.getLineHeight(font);
+    }
+    renderer.drawLine(box.x + padding, layout.buttons.y, box.x + box.width - padding - 1, layout.buttons.y);
   }
   const auto actions = selectionActions();
   std::array<const char*, std::size(CHINESE_READER_ACTIONS)> labels{};
   for (size_t i = 0; i < actions.size(); ++i) labels[i] = actionLabel(actions[i]);
-  GUI.drawSelectionActions(renderer, actionRect(), labels.data(), static_cast<int>(actions.size()));
+  GUI.drawSelectionActions(renderer, layout.buttons, labels.data(), static_cast<int>(actions.size()));
 }
 
 int ClipSelectionActivity::textOffset() const {

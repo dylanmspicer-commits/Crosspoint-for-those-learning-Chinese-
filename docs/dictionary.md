@@ -53,10 +53,11 @@ Two ways to start a lookup while reading:
 
 **On touchscreen devices:**
 
-- Press and hold a word. The whole word is selected, with a handle at each end and **Highlight**, **Add Note** and **Look Up** above it. Drag either handle to change the selection, then tap an action.
+- Press and hold a word. The whole word is selected, with a handle at each end and **Highlight**, **Add Note** and **Look Up** in a floating toolbar. Drag either handle to change the selection, then tap an action.
 - Chinese text has no spaces between words, so the reader checks your dictionaries for the longest word (up to six characters) that contains the held character, and selects it. This works when a word continues onto the next line or page. If the selection is too short, for example two characters of a four-character idiom, drag a handle to extend it. Detection needs the dictionary's index, which the first **Look Up** builds; until then a single character is selected.
 - An English word hyphenated at the end of a line is selected as one word.
-- A one-line preview, such as `túshūguǎn · library`, appears above the buttons: the start of the entry in the first dictionary that has the selection. It updates when you release a handle, and is hidden when no dictionary has the selection or the dictionary has not been indexed yet.
+- The floating box shows up to three lines from the first matching dictionary in a small font, even if you use large text for reading. It keeps pinyin and meanings together, for example `túshūguǎn · library`. Tap **Look Up** for the full entry. If the dictionary needs indexing or has no match, you see just the buttons.
+- The box moves below the selection when there is too little room above it. Drag either handle to hide the box and release to see the updated preview. For a long passage the toolbar can sit between the handles or show only the buttons.
 - **Look Up** and **Save Word** use only the Chinese characters of a selection, never punctuation next to them, and the shading and handles stop at the character.
 
 On the very first lookup with a dictionary (and again whenever the `.idx` or `.syn` source file changes), the reader shows *"Indexing dictionary…"* while it builds small sidecar files next to them — a `.qidx` for the word index, and a `.sidx` when a `.syn` synonym file is present. Each sidecar is rebuilt independently, only when its own source changes. This takes a few seconds for large dictionaries and makes all subsequent lookups fast. The sidecars can be deleted safely at any time — they will simply be rebuilt.

@@ -30,11 +30,36 @@ inline bool nearerWord(const Rect candidate, const Rect current, const int x, co
   return distance(candidate) < distance(current);
 }
 
-inline Rect actions(const Rect safe, const int textTop, const int height, const int gap, const int preferredWidth = 0,
-                    const int anchorX = 0) {
-  const int width = preferredWidth > 0 ? std::min(safe.width, preferredWidth) : safe.width;
-  return Rect{std::clamp(anchorX, safe.x, safe.x + safe.width - width), std::max(safe.y, textTop - height - gap), width,
-              height};
+struct Toolbar {
+  Rect box{};
+  Rect buttons{};
+};
+
+// Anchor to the first visible word. A multi-page range may have only one visible handle.
+inline Toolbar toolbar(const Rect safe, const Rect selection, Rect start, Rect end, const int width,
+                       const int buttonHeight, const int previewHeight, const int gap) {
+  const int x = std::clamp(selection.x, safe.x, safe.x + safe.width - width);
+  const int bottom = safe.y + safe.height;
+  if (!start.height) start = end;
+  if (!end.height) end = start;
+  if (!start.height) start.y = end.y = safe.y;
+  if (start.y > end.y) std::swap(start, end);
+  const int above = std::min(selection.y, start.y);
+  const int below = std::max(selection.y + selection.height, end.y + end.height);
+  const auto place = [&](const int y, const int height) {
+    return Toolbar{Rect{x, y, width, height}, Rect{x, y + height - buttonHeight, width, buttonHeight}};
+  };
+
+  // A long passage can fill the page. Keep both handles free even if the box has to sit over the passage.
+  for (const int height : {buttonHeight + previewHeight, buttonHeight}) {
+    if (above - gap - height >= safe.y) return place(above - gap - height, height);
+    if (below + gap + height <= bottom) return place(below + gap, height);
+    const int middle = start.y + start.height + gap;
+    if (middle + height + gap <= end.y) return place(middle, height);
+    if (start.y - gap - height >= safe.y) return place(start.y - gap - height, height);
+    if (end.y + end.height + gap + height <= bottom) return place(end.y + end.height + gap, height);
+  }
+  return Toolbar{};
 }
 
 inline Rect button(const Rect actions, const int index, const int padding, const int count = 3) {

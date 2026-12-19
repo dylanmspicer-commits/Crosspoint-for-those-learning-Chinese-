@@ -141,18 +141,25 @@ inline ByteRange highlightRange(const std::string_view text, const bool trimLeft
 
 // The ideographs of a selection, without any punctuation: tokens with no
 // ideograph at either end are dropped, and every other token must be a single
-// ideograph. Empty when the selection is not Chinese text.
-inline std::string ideographText(const std::vector<Token>& tokens) {
+// ideograph. Validate before replacing the caller's original selection text.
+template <typename TextAt>
+bool ideographText(const size_t count, const TextAt& textAt, std::string& out) {
   size_t first = 0;
-  size_t last = tokens.size();
-  while (first < last && !hasIdeograph(tokens[first].text)) ++first;
-  while (last > first && !hasIdeograph(tokens[last - 1].text)) --last;
-  std::string out;
+  size_t last = count;
+  while (first < last && !hasIdeograph(textAt(first))) ++first;
+  while (last > first && !hasIdeograph(textAt(last - 1))) --last;
+  if (first == last) return false;
   for (size_t i = first; i < last; ++i) {
-    const TokenShape shape = shapeOf(tokens[i].text);
-    if (shape.ideograph.empty()) return {};
-    out.append(shape.ideograph);
+    if (shapeOf(textAt(i)).ideograph.empty()) return false;
   }
+  out.clear();
+  for (size_t i = first; i < last; ++i) out.append(shapeOf(textAt(i)).ideograph);
+  return true;
+}
+
+inline std::string ideographText(const std::vector<Token>& tokens) {
+  std::string out;
+  ideographText(tokens.size(), [&](const size_t i) { return tokens[i].text; }, out);
   return out;
 }
 

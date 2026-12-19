@@ -34,19 +34,18 @@ namespace {
 constexpr int TOUCH_DRAG_MOVEMENT_PX = 4;
 constexpr unsigned long TOUCH_PAGE_ADVANCE_HOLD_MS = 1000;
 constexpr int TOUCH_PAGE_END_DWELL_SLOP_PX = 8;
-// Toolbar order, left to right.
-constexpr ClippingResult::Action READER_ACTIONS[] = {ClippingResult::Action::Clip, ClippingResult::Action::Note,
-                                                     ClippingResult::Action::Lookup};
-// Chinese selections can also be saved to the book's vocabulary list.
-constexpr ClippingResult::Action CHINESE_READER_ACTIONS[] = {ClippingResult::Action::Clip, ClippingResult::Action::Note,
-                                                             ClippingResult::Action::Lookup,
-                                                             ClippingResult::Action::SaveWord};
-constexpr ClippingResult::Action DEFINITION_ACTIONS[] = {ClippingResult::Action::Lookup};
+// Show Save Word only for a short Chinese selection.
+using Action = ClippingResult::Action;
+constexpr Action READER_ACTIONS[] = {Action::Clip, Action::Note, Action::Lookup, Action::SaveWord};
+constexpr Action HIGHLIGHT_ACTIONS[] = {Action::Remove, Action::Note, Action::Lookup, Action::SaveWord};
+constexpr Action DEFINITION_ACTIONS[] = {Action::Lookup};
 
 const char* actionLabel(const ClippingResult::Action action) {
   switch (action) {
     case ClippingResult::Action::Clip:
       return tr(STR_HIGHLIGHT);
+    case ClippingResult::Action::Remove:
+      return tr(STR_DELETE);
     case ClippingResult::Action::Note:
       return tr(STR_ADD_NOTE);
     case ClippingResult::Action::Bookmark:
@@ -57,6 +56,13 @@ const char* actionLabel(const ClippingResult::Action action) {
       break;
   }
   return tr(STR_LOOKUP);
+}
+
+bool selectionLowMemory(const int first, const int last) {
+  // reserve() aborts on OOM. Leave room for the sort order and error popup too.
+  const auto heap = HalMemory::getDefaultHeap();
+  const size_t requiredHeap = CLIPPING_TEXT_MAX + 1 + (last - first + 1) * sizeof(uint16_t) + 1024;
+  return heap.largestBlockBytes < CLIPPING_TEXT_MAX + 1 || heap.freeBytes < requiredHeap;
 }
 
 const char* cleanWordStart(const char* text) {
@@ -74,14 +80,15 @@ const char* cleanWordStart(const char* text) {
 ClipSelectionActivity::ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                              std::vector<std::unique_ptr<Page>> pages, const int marginLeft,
                                              const int marginTop, const int initialX, const int initialY,
-                                             const Mode mode)
+                                             const Mode mode, const bool onHighlight)
     : Activity("ClipSelection", renderer, mappedInput),
       pages(std::move(pages)),
       marginLeft(marginLeft),
       marginTop(marginTop),
       initialX(initialX),
       initialY(initialY),
-      mode(mode) {}
+      mode(mode),
+      onHighlight(onHighlight) {}
 
 ClipSelectionActivity::ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                              std::span<const std::unique_ptr<Page>> borrowedPages, const int marginLeft,
@@ -101,14 +108,15 @@ void ClipSelectionActivity::onEnter() {
   fontId = SETTINGS.getReaderFontId();
   lineHeight = renderer.getLineHeight(fontId);
   const bool extracted = extractWords();
-  if (!extracted && mode == Mode::DefinitionLookup) {
+  if (!extracted) {
     static constexpr StrId OPTIONS[] = {StrId::STR_BACK};
-    actionPopup.show(StrId::STR_DICT_LOW_MEMORY, OPTIONS, 1, 0, [this](int) { cancel(); });
+    const auto error = mode == Mode::DefinitionLookup ? StrId::STR_DICT_LOW_MEMORY : StrId::STR_MEMORY_ERROR;
+    actionPopup.show(error, OPTIONS, 1, 0, [this](int) { cancel(); });
     requestUpdate();
     return;
   }
-  if (!extracted || wordCount == 0) {
-    if (wordCount == 0) LOG_ERR("CLIP", "No selectable words on current page");
+  if (wordCount == 0) {
+    LOG_ERR("CLIP", "No selectable words on current page");
     cancel();
     return;
   }
@@ -203,28 +211,34 @@ void ClipSelectionActivity::selectDictionaryWord(const int hit) {
 
 bool ClipSelectionActivity::extractWords() {
   wordCount = 0;
-  size_t capacity = MAX_SELECTABLE_WORDS;
-  if (mode == Mode::DefinitionLookup) {
-    capacity = 0;
-    for (size_t i = 0; i < pageCount(); ++i) {
+  // Keep whole pages, prioritizing the current page. A definition needs its entire
+  // borrowed window to restore the selection. Leave room for the preview and UI.
+  constexpr size_t HEADROOM = 8192;
+  while (true) {
+    const auto heap = HalMemory::getDefaultHeap();
+    const size_t available = heap.freeBytes > HEADROOM ? heap.freeBytes - HEADROOM : 0;
+    const size_t bytes = std::min<size_t>(heap.largestBlockBytes, available);
+    const size_t limit = std::min<size_t>(UINT16_MAX, bytes / sizeof(WordBox));
+    size_t capacity = 0;
+    for (size_t i = 0; i < pageCount() && capacity <= limit; ++i) {
       for (const auto& element : pageAt(i).elements) {
-        if (element->getTag() == TAG_PageLine) {
-          const auto* block = static_cast<const PageLine&>(*element).getBlock();
-          if (block && block->valid()) capacity += block->wordCount();
-        }
+        if (element->getTag() != TAG_PageLine) continue;
+        const auto* block = static_cast<const PageLine&>(*element).getBlock();
+        if (block && block->valid()) capacity += block->wordCount();
+        if (capacity > limit) break;
       }
     }
-    const size_t bytes = capacity * sizeof(WordBox);
-    const auto heap = HalMemory::getDefaultHeap();
-    if (capacity > UINT16_MAX || heap.largestBlockBytes < bytes || heap.freeBytes < bytes + 8192) {
-      LOG_ERR("DICT", "Low heap for selection (%u bytes)", static_cast<unsigned>(bytes));
+    if (capacity == 0) return true;
+    if (capacity <= limit) {
+      words = makeUniqueNoThrow<WordBox[]>(capacity);
+      if (words) break;
+    }
+    if (mode == Mode::DefinitionLookup || pages.size() <= 1) {
+      LOG_ERR("CLIP", "Low heap for selection (%u words available)", static_cast<unsigned>(limit));
       return false;
     }
-  }
-  words = makeUniqueNoThrow<WordBox[]>(capacity);
-  if (!words) {
-    LOG_ERR("CLIP", "OOM: selection words (%u bytes)", static_cast<unsigned>(capacity * sizeof(WordBox)));
-    return false;
+    // Release the furthest preloaded page and recheck the heap before retrying.
+    pages.pop_back();
   }
   rowCount = 0;
   const bool needsFontPrewarm = renderer.isSdCardFont(fontId);
@@ -253,8 +267,6 @@ bool ClipSelectionActivity::extractWords() {
       const size_t lineStart = wordCount;
       const bool isRtl = block->getBlockStyle().isRtl;
       const int8_t characterSpacing = block->getBlockStyle().characterSpacing;
-      const size_t remaining = capacity - lineStart;
-      size_t rtlWordCount = 0;
       const int lineFont = TextBlock::renderFontId(renderer, block->blockFontId(fontId), fontId);
       const int rubyShift = block->getRubyShift(renderer.getFontAscenderSize(lineFont));
       for (uint16_t i = 0; i < block->wordCount(); ++i) {
@@ -270,10 +282,7 @@ bool ClipSelectionActivity::extractWords() {
           width = std::min(width, static_cast<int>(block->wordXpos(i + 1) - block->wordXpos(i)));
         }
 
-        if (!isRtl && wordCount == capacity) break;
-
-        WordBox& word = isRtl ? words[lineStart + (rtlWordCount < remaining ? rtlWordCount : rtlWordCount % remaining)]
-                              : words[wordCount++];
+        WordBox& word = words[wordCount++];
         word.x = static_cast<int16_t>(marginLeft + line.xPos + block->wordXpos(i));
         word.y = static_cast<int16_t>(marginTop + line.yPos + rubyShift + block->wordYOffset(renderer, fontId, i));
         word.width = static_cast<int16_t>(width);
@@ -290,17 +299,8 @@ bool ClipSelectionActivity::extractWords() {
         word.paragraphStart = false;
         word.isRtl = isRtl;
         word.discretionaryHyphen = block->wordHasDiscretionaryHyphen(i);
-        if (isRtl) ++rtlWordCount;
       }
-      if (isRtl) {
-        const size_t stored = std::min(remaining, rtlWordCount);
-        wordCount = lineStart + stored;
-        if (rtlWordCount > remaining) {
-          std::rotate(words.get() + lineStart, words.get() + lineStart + rtlWordCount % remaining,
-                      words.get() + wordCount);
-        }
-        std::reverse(words.get() + lineStart, words.get() + wordCount);
-      }
+      if (isRtl) std::reverse(words.get() + lineStart, words.get() + wordCount);
       if (wordCount > lineStart && paragraphStartPending) {
         // Whitespace-only tokens are skipped; keep their boundary on the first selectable logical word.
         const auto first =
@@ -310,15 +310,7 @@ bool ClipSelectionActivity::extractWords() {
         paragraphStartPending = false;
       }
       if (wordCount != lineStart) ++rowCount;
-      if (wordCount == capacity) {
-        if (mode != Mode::DefinitionLookup) {
-          LOG_ERR("CLIP", "Selectable word cap hit (%u); multi-page selection was truncated",
-                  static_cast<unsigned>(capacity));
-        }
-        break;
-      }
     }
-    if (wordCount == capacity) break;
   }
 
   return true;
@@ -341,14 +333,22 @@ int ClipSelectionActivity::closestInRow(const uint16_t row, const int centerX) c
 int ClipSelectionActivity::wordAt(const int x, int y) const {
   y -= textOffset();
   constexpr int SLOP = 4;
+  int nearest = -1;
+  int bestDistance = 2 * SLOP * SLOP + 1;
   for (int i = 0; i < static_cast<int>(wordCount); ++i) {
     const WordBox& word = words[i];
     if (word.pageOffset != currentPageOffset) continue;
-    if (x >= word.x - SLOP && x < word.x + word.width + SLOP && y >= word.y - SLOP && y < word.y + word.height + SLOP) {
-      return i;
+    const int dx = std::max({0, word.x - x, x - (word.x + word.width - 1)});
+    const int dy = std::max({0, word.y - y, y - (word.y + word.height - 1)});
+    if (dx == 0 && dy == 0) return i;
+    if (dx > SLOP || dy > SLOP) continue;
+    const int distance = dx * dx + dy * dy;
+    if (distance < bestDistance) {
+      nearest = i;
+      bestDistance = distance;
     }
   }
-  return -1;
+  return nearest;
 }
 
 int ClipSelectionActivity::dragWordAt(const int x, int y) const {
@@ -418,6 +418,7 @@ void ClipSelectionActivity::moveVertical(const int direction) {
 
 void ClipSelectionActivity::selectIndex(const int index) {
   if (index < 0 || index >= static_cast<int>(wordCount) || index == selected) return;
+  onHighlight = false;
   selected = index;
   currentPageOffset = words[selected].pageOffset;
   requestUpdate();
@@ -433,8 +434,10 @@ void ClipSelectionActivity::moveToPage(const int pageOffset) {
   }
 }
 
-bool ClipSelectionActivity::buildSelectedText(const int first, const int last, std::string& text) const {
+bool ClipSelectionActivity::buildSelectedText(const int first, const int last, std::string& text, bool* tooLong) const {
+  if (tooLong) *tooLong = false;
   text.clear();
+  if (selectionLowMemory(first, last)) return false;
   text.reserve(CLIPPING_TEXT_MAX);
   const size_t count = last - first + 1;
   auto order = makeUniqueNoThrow<uint16_t[]>(count);
@@ -470,6 +473,7 @@ bool ClipSelectionActivity::buildSelectedText(const int first, const int last, s
       }
     }
     if (!clippingText::append(text, word, separator, CLIPPING_TEXT_MAX, current.discretionaryHyphen)) {
+      if (tooLong) *tooLong = true;
       return false;
     }
   }
@@ -483,27 +487,33 @@ void ClipSelectionActivity::confirmSelection(const ClippingResult::Action action
     return;
   }
 
+  if (action == Action::Remove) {
+    static constexpr StrId OPTIONS[] = {StrId::STR_CANCEL, StrId::STR_DELETE};
+    actionPopup.show(StrId::STR_DELETE_CLIPPING_CONFIRM, OPTIONS, 2, 0, [this](const int choice) {
+      if (choice != 1) return;
+      ClippingResult result;
+      result.action = Action::Remove;
+      setResult(std::move(result));
+      finish();
+    });
+    requestUpdate();
+    return;
+  }
+
   const int first = std::min(rangeStart, selected);
   const int last = std::max(rangeStart, selected);
   ClippingResult result;
   result.action = action;
-  const auto heap = HalMemory::getDefaultHeap();
-  // reserve() aborts on OOM; leave room for the sort order and error popup too.
-  const size_t requiredHeap = CLIPPING_TEXT_MAX + 1 + (last - first + 1) * sizeof(uint16_t) + 1024;
-  const bool lowMemory = heap.largestBlockBytes < CLIPPING_TEXT_MAX + 1 || heap.freeBytes < requiredHeap;
-  if (lowMemory || !buildSelectedText(first, last, result.text)) {
+  bool tooLong = false;
+  if (!buildSelectedText(first, last, result.text, &tooLong)) {
     static constexpr StrId OPTIONS[] = {StrId::STR_BACK};
-    actionPopup.show(lowMemory ? StrId::STR_MEMORY_ERROR : StrId::STR_CLIPPING_TOO_LONG, OPTIONS, 1, 0, [](int) {});
+    actionPopup.show(tooLong ? StrId::STR_CLIPPING_TOO_LONG : StrId::STR_MEMORY_ERROR, OPTIONS, 1, 0, [](int) {});
     requestUpdate();
     return;
   }
   if (action == ClippingResult::Action::Lookup || action == ClippingResult::Action::SaveWord) {
     // Search with the characters alone: punctuation attached to them is not part of the word.
-    std::string chinese = selectionIdeographs(first, last);
-    if (!chinese.empty()) {
-      result.text = std::move(chinese);
-      result.sentence = sentenceAround(first, last);
-    }
+    if (selectionIdeographs(first, last, result.text)) result.sentence = sentenceAround(first, last);
   }
   result.startPageOffset = words[first].pageOffset;
   result.endPageOffset = words[last].pageOffset;
@@ -714,6 +724,7 @@ bool ClipSelectionActivity::handleButtons(const uint8_t buttons) {
   if (buttons & Input::INPUT_BACK) {
     if (rangeStart >= 0 && mode != Mode::DefinitionLookup) {
       rangeStart = -1;
+      onHighlight = false;
       requestUpdate();
     } else {
       cancel();
@@ -755,8 +766,8 @@ Rect ClipSelectionActivity::handleRect(const int index, const bool start) const 
 
 std::span<const ClippingResult::Action> ClipSelectionActivity::selectionActions() const {
   if (mode == Mode::DefinitionLookup) return DEFINITION_ACTIONS;
-  return selectionIsWord() ? std::span<const ClippingResult::Action>(CHINESE_READER_ACTIONS)
-                           : std::span<const ClippingResult::Action>(READER_ACTIONS);
+  const std::span<const Action> actions = onHighlight ? HIGHLIGHT_ACTIONS : READER_ACTIONS;
+  return selectionIsWord() ? actions : actions.first(actions.size() - 1);
 }
 
 bool ClipSelectionActivity::selectionIsWord() const {
@@ -765,7 +776,8 @@ bool ClipSelectionActivity::selectionIsWord() const {
   const int last = std::max(rangeStart, selected);
   // A word, not a passage: a few characters, every one of them Chinese.
   if (last - first + 1 > static_cast<int>(vocabText::MAX_WORD_CHARS)) return false;
-  return !selectionIdeographs(first, last).empty();
+  std::string word;
+  return selectionIdeographs(first, last, word);
 }
 
 bool ClipSelectionActivity::readyDictionaries() {
@@ -792,8 +804,8 @@ void ClipSelectionActivity::refreshPreview() {
   const int last = std::max(rangeStart, selected);
   // A word or short phrase, not a passage.
   if (last - first + 1 > static_cast<int>(vocabText::MAX_WORD_CHARS)) return;
-  std::string word = selectionIdeographs(first, last);
-  if (word.empty()) {
+  std::string word;
+  if (!selectionIdeographs(first, last, word)) {
     if (last - first + 1 > 4) return;
     std::string text;
     if (!buildSelectedText(first, last, text)) return;
@@ -851,11 +863,10 @@ std::string ClipSelectionActivity::sentenceAround(const int first, const int las
   return sentence;
 }
 
-std::string ClipSelectionActivity::selectionIdeographs(const int first, const int last) const {
-  std::vector<wordDetect::Token> tokens;
-  tokens.reserve(static_cast<size_t>(last - first + 1));
-  for (int i = first; i <= last; ++i) tokens.push_back({cleanWordStart(words[i].text)});
-  return wordDetect::ideographText(tokens);
+bool ClipSelectionActivity::selectionIdeographs(const int first, const int last, std::string& text) const {
+  // Read directly from the page and reuse the export buffer even for long passages.
+  const auto textAt = [&](const size_t i) { return cleanWordStart(words[first + i].text); };
+  return wordDetect::ideographText(last - first + 1, textAt, text);
 }
 
 void ClipSelectionActivity::highlightSpan(const int index, const bool trimLeft, const bool trimRight, int& x,
@@ -940,7 +951,7 @@ void ClipSelectionActivity::drawActions() const {
     renderer.drawLine(box.x + padding, layout.buttons.y, box.x + box.width - padding - 1, layout.buttons.y);
   }
   const auto actions = selectionActions();
-  std::array<const char*, std::size(CHINESE_READER_ACTIONS)> labels{};
+  std::array<const char*, std::size(READER_ACTIONS)> labels{};
   for (size_t i = 0; i < actions.size(); ++i) labels[i] = actionLabel(actions[i]);
   GUI.drawSelectionActions(renderer, layout.buttons, labels.data(), static_cast<int>(actions.size()));
 }

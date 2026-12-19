@@ -24,6 +24,7 @@ inline int failWrite = -1;
 inline int shortWrite = -1;
 inline int failTruncate = -1;
 inline int failRename = -1;
+inline std::string failRenameTo;
 inline int failAlloc = -1;
 inline bool failDirectorySeek = false;
 inline std::string failClosePath;
@@ -55,6 +56,7 @@ inline void reset() {
   shortWrite = -1;
   failTruncate = -1;
   failRename = -1;
+  failRenameTo.clear();
   failAlloc = -1;
   failDirectorySeek = false;
   failClosePath.clear();
@@ -240,7 +242,7 @@ class HalStorage {
   }
   bool remove(const char* path) { return fake::files.erase(path) != 0; }
   bool rename(const char* from, const char* to) {
-    if (fake::fail(fake::failRename) || !exists(from) || exists(to)) return false;
+    if (fake::failRenameTo == to || fake::fail(fake::failRename) || !exists(from) || exists(to)) return false;
     std::vector<std::pair<std::string, std::shared_ptr<fake::Node>>> moved;
     moved.reserve(fake::files.size());
     const std::string prefix = std::string(from) + "/";

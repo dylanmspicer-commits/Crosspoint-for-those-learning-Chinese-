@@ -54,6 +54,7 @@ Two ways to start a lookup while reading:
 **On touchscreen devices:**
 
 - Press and hold a word. The whole word is selected, with a handle at each end and **Highlight**, **Add Note** and **Look Up** in a floating toolbar. Drag either handle to change the selection, then tap an action.
+- On a saved highlight, you can use **Look Up** as usual. **Delete** replaces **Highlight** and asks for confirmation before removing the entire clipping. Adjusting the selected range brings back **Highlight**.
 - Chinese text has no spaces between words, so the reader checks your dictionaries for the longest word (up to six characters) that contains the held character, and selects it. This works when a word continues onto the next line or page. If the selection is too short, for example two characters of a four-character idiom, drag a handle to extend it. Detection needs the dictionary's index, which the first **Look Up** builds; until then a single character is selected.
 - An English word hyphenated at the end of a line is selected as one word.
 - The floating box shows up to three lines from the first matching dictionary in a small font, even if you use large text for reading. It keeps pinyin and meanings together, for example `túshūguǎn · library`. Tap **Look Up** for the full entry. If the dictionary needs indexing or has no match, you see just the buttons.
@@ -117,9 +118,11 @@ The screen also closes if a failed forward lookup cannot reload the current defi
 
 Each book has its own list of Chinese words you want to remember.
 
-- **Save a word:** press and hold a Chinese word in the book, then tap **Save Word** (shown when the selection is a few Chinese characters). Or tap **Save Word** at the bottom of a Chinese word's definition page; it shows **Saved** once the word is in the list. The sentence the word came from (cut at 。！？, about 60 characters, with "…" where it was cut) and its place in the book are saved with it, also when saving from a definition page opened from the book.
+- **Save a word:** press and hold a Chinese word in the book, then tap **Save Word** (shown when the selection is a few Chinese characters). Or tap **Save Word** at the bottom of a Chinese word's definition page; it shows **Saved** once the word is in the list. Both ways save the position in the book and, when memory allows, the surrounding sentence. Long sentences are shortened to about 60 characters, with "…" where text was cut.
 - **See the list:** open the reader menu and choose **Vocabulary** (shown once the book has a saved word). Each word appears with a one-line note taken from your dictionaries, such as its pinyin and first meaning.
 - **Tap a word** to see the sentence it came from, with **Definition** (its full entry) and **Go to Passage** (back to that place in the book). Words saved before sentences were kept show their note instead, without **Go to Passage**. **Hold a word** (or hold **Confirm**) to delete it.
 - **Underlines:** saved words get a dotted underline wherever they appear in the book, also when a word runs onto the next line. Turn this off in **Settings → Reader → Underline Saved Words**.
 
 A word is saved once per book. The list is stored with the book's highlights and moves or is deleted along with the book. Up to 2000 words per book on the X4 Pro and other ESP32-S3 devices, 500 on the X3 and X4.
+
+If your vocabulary list disappears after an interrupted deletion, reopen the book so the reader can try to restore the list from its backup.

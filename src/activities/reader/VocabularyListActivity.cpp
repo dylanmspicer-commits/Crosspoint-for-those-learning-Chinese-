@@ -151,11 +151,12 @@ void VocabularyListActivity::showDeleteConfirmation() {
 
 void VocabularyListActivity::deleteSelected() {
   if (nav.selected < 0 || nav.selected >= listCount()) return;
+  RenderLock lock;  // buildScreen() reads the same file and row offsets on the render task.
   if (!VOCAB.removeAt(static_cast<size_t>(nav.selected))) {
     LOG_ERR("VOCAB", "Failed to delete word %d", static_cast<int>(nav.selected));
+    if (!VOCAB.hasBook()) finish();
     return;
   }
-  RenderLock lock;  // buildScreen() reads the rows on the render task
   reloadOffsets();
   if (listCount() == 0) {
     finish();

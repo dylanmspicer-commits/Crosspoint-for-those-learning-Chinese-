@@ -62,7 +62,8 @@ bool copyBytes(HalFile& in, HalFile& out, uint16_t length) {
 }
 // Every per-book file named after the store, moved and deleted with the book. The
 // vocabulary list (VocabStore) shares the name so it follows the book too.
-constexpr const char* STORE_SUFFIXES[] = {"", ".bak", ".tmp", ".deleted", ".migrate.bak", ".vocab", ".vocab.tmp"};
+constexpr const char* STORE_SUFFIXES[] = {"",             ".bak",   ".tmp",       ".deleted",
+                                          ".migrate.bak", ".vocab", ".vocab.tmp", ".vocab.bak"};
 enum class MovePhase { Check, Move, Rollback };
 
 bool moveStoreFiles(const std::string& from, const std::string& to, const MovePhase phase) {

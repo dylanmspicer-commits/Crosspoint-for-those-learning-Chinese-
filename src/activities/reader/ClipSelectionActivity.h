@@ -31,7 +31,7 @@ class ClipSelectionActivity final : public Activity {
 
   ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                         std::vector<std::unique_ptr<Page>> pages, int marginLeft, int marginTop, int initialX = -1,
-                        int initialY = -1, Mode mode = Mode::Clip);
+                        int initialY = -1, Mode mode = Mode::Clip, bool onHighlight = false);
 
   // The definition viewer retains these pages until this child exits.
   ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -64,8 +64,6 @@ class ClipSelectionActivity final : public Activity {
     bool discretionaryHyphen = false;
   };
 
-  static constexpr size_t MAX_SELECTABLE_WORDS = 240;
-
   bool extractWords();
   size_t pageCount() const { return borrowedPages.empty() ? pages.size() : borrowedPages.size(); }
   const Page& pageAt(size_t index) const { return *(borrowedPages.empty() ? pages[index] : borrowedPages[index]); }
@@ -73,8 +71,8 @@ class ClipSelectionActivity final : public Activity {
   std::span<const ClippingResult::Action> selectionActions() const;
   // True when the selection is a short run of Chinese characters, worth a Save Word button.
   bool selectionIsWord() const;
-  // The Chinese characters of words[first..last] without punctuation, or empty.
-  std::string selectionIdeographs(int first, int last) const;
+  // Replace text with just the Chinese characters when the selection is Chinese.
+  bool selectionIdeographs(int first, int last, std::string& text) const;
   // The sentence around words[first..last], cut to a short window when long.
   std::string sentenceAround(int first, int last) const;
   // Screen span of words[index] to shade, leaving out punctuation on the trimmed sides.
@@ -103,7 +101,7 @@ class ClipSelectionActivity final : public Activity {
   int textOffset() const;
   int textXOffset() const;
   void cancel();
-  bool buildSelectedText(int first, int last, std::string& text) const;
+  bool buildSelectedText(int first, int last, std::string& text, bool* tooLong = nullptr) const;
   void drawSelection() const;
   void drawActions() const;
   bool renderIncremental();
@@ -121,6 +119,7 @@ class ClipSelectionActivity final : public Activity {
   const int initialX;
   const int initialY;
   const Mode mode;
+  bool onHighlight = false;
   OptionPopup actionPopup;
   // ponytail: retain 16 button frames during refresh; increase only if overflow is observed.
   std::array<uint8_t, 16> pendingButtons{};

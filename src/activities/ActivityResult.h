@@ -43,7 +43,7 @@ struct PageResult {
 struct ClippingResult {
   // Clip saves a highlight; Note saves one after asking for note text; SaveWord
   // adds the selected Chinese word to the book's vocabulary list.
-  enum class Action : uint8_t { Clip, Lookup, Bookmark, Note, SaveWord };
+  enum class Action : uint8_t { Clip, Lookup, Bookmark, Note, SaveWord, Remove };
   Action action = Action::Clip;
   std::string text;
   // The sentence around a Chinese word picked for Look Up or Save Word; empty otherwise.

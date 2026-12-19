@@ -475,22 +475,14 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   const uint16_t spineIndex = static_cast<uint16_t>(currentSpineIndex);
   std::vector<std::unique_ptr<Page>> pages;
   pages.reserve(CLIP_SELECTION_PAGE_WINDOW);
+  int savedIndex = -1;
   for (int pageOffset = 0; pageOffset < CLIP_SELECTION_PAGE_WINDOW && pageNumber + pageOffset < pageCount;
        ++pageOffset) {
     auto page = section->loadPage(pageNumber + pageOffset);
     if (!page) break;
     if (pageOffset == 0 && initialX >= 0 && CLIPPINGS.hasClippings()) {
       RenderLock lock;
-      const int clippingIndex = clippingAtPoint(*page, initialX, initialY);
-      if (clippingIndex >= 0) {
-        const bool removed = CLIPPINGS.removeClippingAt(static_cast<size_t>(clippingIndex));
-        if (!removed) LOG_ERR("CLIP", "Failed to delete highlighted clipping %d", clippingIndex);
-        clippingMessage = removed ? StrId::STR_CLIPPING_REMOVED : StrId::STR_CLIPPING_DELETE_FAILED;
-        showClippingMessage = true;
-        clippingMessageTime = millis();
-        requestUpdate();
-        return;
-      }
+      savedIndex = clippingAtPoint(*page, initialX, initialY);
     }
     pages.push_back(std::move(page));
   }
@@ -524,18 +516,28 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   context.author = epub->getAuthor();
 
   auto activity = makeUniqueNoThrow<ClipSelectionActivity>(renderer, mappedInput, std::move(pages), marginLeft,
-                                                           marginTop, initialX, initialY, mode);
+                                                           marginTop, initialX, initialY, mode, savedIndex >= 0);
   if (!activity) {
     LOG_ERR("CLIP", "Failed to allocate clipping selection activity");
     requestUpdate();
     return;
   }
-  startActivityForResult(std::move(activity), [this, context = std::move(context)](const ActivityResult& result) {
+  startActivityForResult(std::move(activity), [this, savedIndex, context = std::move(context)](const auto& result) {
     if (result.isCancelled) {
       requestUpdate();
       return;
     }
     const auto& clipping = std::get<ClippingResult>(result.data);
+    if (clipping.action == ClippingResult::Action::Remove) {
+      RenderLock lock;
+      const bool removed = savedIndex >= 0 && CLIPPINGS.removeClippingAt(static_cast<size_t>(savedIndex));
+      if (!removed) LOG_ERR("CLIP", "Failed to delete highlighted clipping %d", savedIndex);
+      clippingMessage = removed ? StrId::STR_CLIPPING_REMOVED : StrId::STR_CLIPPING_DELETE_FAILED;
+      showClippingMessage = true;
+      clippingMessageTime = millis();
+      requestUpdate();
+      return;
+    }
     const uint16_t endPage = static_cast<uint16_t>(context.pageNumber + clipping.endPageOffset);
     if (section && currentSpineIndex == context.spineIndex && endPage < section->pageCount) {
       section->currentPage = endPage;
@@ -566,7 +568,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
         return;
       }
       // Lets Save Word on the definition page keep where the word was found.
-      if (!clipping.sentence.empty()) lookup->setVocabSource(vocabEntryFor(clipping, context));
+      if (vocabText::hasIdeograph(clipping.text)) lookup->setVocabSource(vocabEntryFor(clipping, context));
       startActivityForResult(std::move(lookup), [this](const ActivityResult& result) {
         // A long-press lookup returns to reading; button lookups go back to word selection.
         if (!result.isCancelled && !lookupStartedByTouch) openDictionaryWordSelect();

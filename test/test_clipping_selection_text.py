@@ -15,17 +15,21 @@ clean_word = "const char* cleanWordStart" + source.split("const char* cleanWordS
 build_text = "bool ClipSelectionActivity::buildSelectedText" + source.split(
     "bool ClipSelectionActivity::buildSelectedText", 1
 )[1].split("void ClipSelectionActivity::confirmSelection", 1)[0]
-confirm_source = source.split("void ClipSelectionActivity::confirmSelection", 1)[1]
-memory_guard = "  const auto heap = HalMemory::getDefaultHeap();" + confirm_source.split(
-    "  const auto heap = HalMemory::getDefaultHeap();", 1
-)[1].split("  if (lowMemory ||", 1)[0]
 
 def method(name, next_name, text=source):
     signature = text.index(name)
     start = text.rfind("\n", 0, signature) + 1
     return text[start:text.index(next_name, signature)].rstrip()
 
+memory_guard = method("bool selectionLowMemory", "const char* cleanWordStart")
+context_text = method("std::string ClipSelectionActivity::sentenceAround", "void ClipSelectionActivity::highlightSpan")
 extract_words = method("bool ClipSelectionActivity::extractWords", "int ClipSelectionActivity::closestInRow")
+actions = method("using Action = ClippingResult::Action", "const char* actionLabel")
+selection_actions = method("std::span<const ClippingResult::Action> ClipSelectionActivity::selectionActions",
+                           "bool ClipSelectionActivity::selectionIsWord")
+confirm = method("void ClipSelectionActivity::confirmSelection", "void ClipSelectionActivity::cancel")
+select_index = method("void ClipSelectionActivity::selectIndex", "void ClipSelectionActivity::moveToPage")
+word_hit = method("int ClipSelectionActivity::wordAt", "int ClipSelectionActivity::dragWordAt")
 clean_draw = method("void ClipSelectionActivity::drawWordClean", "void ClipSelectionActivity::drawWordHighlight")
 highlight_draw = method("void ClipSelectionActivity::drawWordHighlight", "bool ClipSelectionActivity::renderIncremental")
 selection_draw = method("void ClipSelectionActivity::drawSelection", "void ClipSelectionActivity::render(")
@@ -53,6 +57,8 @@ harness = r"""
 #define LOG_DBG(module, ...) (void)std::snprintf(nullptr, 0, __VA_ARGS__)
 #include "clippings/ClippingText.h"
 #include "ClippingStore.h"
+#include "util/VocabText.h"
+#include "activities/ActivityResult.h"
 #include <Epub/ReaderRenderSpec.h>
 namespace BidiUtils { enum class BidiBaseDir : int8_t { AUTO = -1, LTR = 0, RTL = 1 }; }
 struct EpdFontFamily { enum Style { REGULAR, UNDERLINE = 4 }; };
@@ -87,7 +93,7 @@ struct Block {
   }
   uint16_t wordTextLen(uint16_t i) const { return std::char_traits<char>::length(wordText(i)); }
   EpdFontFamily::Style wordStyle(uint16_t i) const { return styles.empty() ? EpdFontFamily::REGULAR : styles[i]; }
-  int wordXpos(uint16_t) const { return 0; }
+  int wordXpos(uint16_t i) const { return packedText.empty() ? 0 : i * 24; }
   Range wordSourceRange(uint16_t i) const {
     return prefixSpace && i == 0 ? Range{range.start, range.start + 1} : range;
   }
@@ -185,15 +191,19 @@ struct HalMemory {
   static inline HeapStats stats{};
   static HeapStats getDefaultHeap() { return stats; }
 };
-bool selectionLowMemory(const int first, const int last) {
-""" + memory_guard + r"""
-  return lowMemory;
-}
-""" + clean_word + r"""
+""" + memory_guard + clean_word + actions + r"""
+enum class StrId { STR_DELETE_CLIPPING_CONFIRM, STR_CANCEL, STR_DELETE, STR_BACK, STR_MEMORY_ERROR, STR_CLIPPING_TOO_LONG };
+struct Popup {
+  std::function<void(int)> choose;
+  void show(StrId title, const StrId* options, int count, int initial, std::function<void(int)> fn) {
+    assert(title == StrId::STR_DELETE_CLIPPING_CONFIRM && count == 2 && initial == 0);
+    assert(options[0] == StrId::STR_CANCEL && options[1] == StrId::STR_DELETE);
+    choose = fn;
+  }
+};
 struct ClipSelectionActivity {
 """ + word_box + r"""
   std::unique_ptr<WordBox[]> words = makeUniqueNoThrow<WordBox[]>(240);
-  static constexpr size_t MAX_SELECTABLE_WORDS = 240;
   enum class Mode { Clip, Lookup, DefinitionLookup };
   Mode mode = Mode::Clip;
   Renderer renderer;
@@ -208,8 +218,21 @@ struct ClipSelectionActivity {
   int fontId = 0, lineHeight = 16, marginLeft = 0, marginTop = 0;
   int selected = 0, rangeStart = -1, currentPageOffset = 0;
   bool touchDragSelecting = false;
-  bool buildSelectedText(int first, int last, std::string& text) const;
+  bool onHighlight = false, finished = false;
+  Popup actionPopup;
+  ClippingResult result;
+  void requestUpdate() {}
+  void setResult(ClippingResult value) { result = std::move(value); }
+  void finish() { finished = true; }
+  bool selectionIsWord() const { return true; }
+  bool selectionIdeographs(int, int, std::string&) const;
+  std::string sentenceAround(int, int) const;
+  std::span<const Action> selectionActions() const;
+  void confirmSelection(Action);
+  void selectIndex(int);
+  bool buildSelectedText(int first, int last, std::string& text, bool* tooLong = nullptr) const;
   bool extractWords();
+  int wordAt(int, int) const;
   void drawWordClean(int, int, int) const;
   void drawWordHighlight(int, int, int, int, int) const;
   void drawSelection() const;
@@ -225,7 +248,8 @@ struct ClipSelectionActivity {
   }
   Rect actionRect() const { return {}; }
 };
-""" + build_text + extract_words + clean_draw + highlight_draw + selection_draw + r"""
+""" + (selection_actions + confirm + select_index + context_text + build_text + extract_words + word_hit
+       + clean_draw + highlight_draw + selection_draw) + r"""
 struct EpubReaderActivity {
   Renderer& renderer;
   explicit EpubReaderActivity(Renderer& renderer) : renderer(renderer) {}
@@ -289,19 +313,30 @@ int main() {
       page->elements.push_back(std::move(line));
       cold.pages.push_back(std::move(page));
     }
+    HalMemory::stats = {1024 * 1024, 1024 * 1024};
     assert(cold.extractWords());
-    assert(cold.wordCount == 240);
-    assert(cold.words[0].pageOffset == 0);
-    assert(cold.words[239].pageOffset == 1);
-    assert(cold.renderer.coldMeasurements == 0);
+    assert(cold.wordCount == 360 && cold.words[359].pageOffset == 2);
+    const size_t budget = 250 * sizeof(ClipSelectionActivity::WordBox);
+    HalMemory::stats = {budget + 8192, budget};
     cold.mode = ClipSelectionActivity::Mode::DefinitionLookup;
     cold.borrowedPages = cold.pages;
+    assert(!cold.extractWords());
     HalMemory::stats = {1024 * 1024, 1024 * 1024};
     assert(cold.extractWords());
     assert(cold.wordCount == 360 && cold.words[359].pageOffset == 2);
     assert(cold.pages[0] && cold.pages[1] && cold.pages[2]);
     HalMemory::stats = {8192, 4096};
     assert(!cold.extractWords());
+    assert(cold.pages.size() == 3);
+    cold.borrowedPages = {};
+    cold.mode = ClipSelectionActivity::Mode::Clip;
+    HalMemory::stats = {budget + 8192, budget};
+    assert(cold.extractWords());
+    assert(cold.wordCount == 240);  // Drop the last page as a whole.
+    assert(cold.words[0].pageOffset == 0);
+    assert(cold.words[239].pageOffset == 1);
+    assert(cold.renderer.coldMeasurements == 0);
+    assert(cold.pages.size() == 2);
   }
   HalMemory::stats = {5908, 3444};  // Physical X3 crash workload.
   assert(selectionLowMemory(0, 0));
@@ -310,8 +345,80 @@ int main() {
   HalMemory::stats = {8192, 6144};
   assert(!selectionLowMemory(0, 0));
   assert(!selectionLowMemory(0, 239));
-  ClipSelectionActivity activity;
+  {
+    ClipSelectionActivity dense;
+    auto page = std::make_unique<Page>();
+    for (int row = 0; row < 15; ++row) {
+      auto line = std::make_unique<PageLine>();
+      line->yPos = row * 16;
+      for (int col = 0; col < 20; ++col) {
+        line->block.packedText += "中";
+        line->block.packedText.push_back('\0');
+      }
+      page->elements.push_back(std::move(line));
+    }
+    dense.pages.push_back(std::move(page));
+    const size_t bytes = 300 * sizeof(ClipSelectionActivity::WordBox);
+    HalMemory::stats = {bytes + 8191, bytes};
+    assert(!dense.extractWords());
+    HalMemory::stats = {bytes + 8192, bytes - 1};
+    assert(!dense.extractWords());
+    HalMemory::stats = {bytes + 8192, bytes};
+    assert(dense.extractWords() && dense.wordCount == 300);
+    assert(dense.wordAt(26, 8) == 1);
+    assert(dense.wordAt(24, 16) == 21);
+    assert(dense.wordAt(12, 12 * 16 + 8) == 240);
+    assert(dense.wordAt(479, 239) == 299);
+    assert(dense.wordAt(483, 242) == 299);
+    assert(dense.wordAt(484, 242) == -1);
+    dense.onHighlight = true;
+    dense.rangeStart = dense.selected = 299;
+    const auto tools = dense.selectionActions();
+    assert(tools[0] == Action::Remove && tools[2] == Action::Lookup && tools[3] == Action::SaveWord);
+    dense.confirmSelection(tools[0]);
+    assert(!dense.finished);
+    dense.actionPopup.choose(0);
+    assert(!dense.finished);
+    dense.confirmSelection(tools[0]);
+    dense.actionPopup.choose(1);
+    assert(dense.finished && dense.result.action == Action::Remove);
+    dense.finished = false;
+    dense.confirmSelection(tools[2]);
+    assert(dense.finished && dense.result.action == Action::Lookup && dense.result.text == "中");
+    dense.selectIndex(298);
+    assert(dense.selectionActions()[0] == Action::Clip);
+    dense.words[0].width -= 4;
+    assert(dense.wordAt(20, 8) == 0 && dense.wordAt(23, 8) == 1);
+  }
+  {
+    ClipSelectionActivity passage;
+    passage.words = makeUniqueNoThrow<ClipSelectionActivity::WordBox[]>(600);
+    passage.wordCount = 600;
+    passage.rangeStart = 0;
+    passage.selected = 599;
+    std::string expected;
+    for (size_t i = 0; i < passage.wordCount; ++i) {
+      auto& word = passage.words[i];
+      word.text = i == 599 ? "中。" : "中";
+      word.startOffset = i;
+      word.endOffset = i + 1;
+      expected += "中";
+    }
+    HalMemory::stats = {8192, 4097};
+    passage.confirmSelection(Action::Lookup);
+    assert(passage.finished && passage.result.text == expected);
+    std::string text;
+    assert(passage.buildSelectedText(0, 599, text));
+    const char* buffer = text.data();
+    assert(passage.selectionIdeographs(0, 599, text) && text.data() == buffer);
+    HalMemory::stats = {8192, 4096};  // Enough total heap but no block for another export.
+    bool tooLong = true;
+    assert(!passage.buildSelectedText(0, 599, text, &tooLong) && !tooLong);
+    assert(passage.sentenceAround(0, 1).empty());
+    HalMemory::stats = {16384, 8192};
+  }
   for (const int8_t tracking : {2, -2}) {
+    ClipSelectionActivity activity;
     auto page = std::make_unique<Page>();
     for (int i = 0; i < 2; ++i) {
       auto line = std::make_unique<PageLine>();
@@ -365,6 +472,7 @@ int main() {
     assert(reader.clippingAtPoint(*activity.pages[0], width - 1, 8) == 0);
     assert(reader.clippingAtPoint(*activity.pages[0], width, 8) == -1);
   }
+  ClipSelectionActivity activity;
   for (const auto& logical : {std::vector<std::string>{"אחד", "alpha", "beta", "שני"},
                               std::vector<std::string>{"واحد", "alpha", "beta", "اثنان"}}) {
     loadLine(activity, logical, true);
@@ -416,7 +524,8 @@ int main() {
   const std::string oversized(CLIPPING_TEXT_MAX + 1, 'x');
   activity.words[0].text = oversized.c_str();
   std::string text;
-  assert(!activity.buildSelectedText(0, 0, text));
+  bool tooLong = false;
+  assert(!activity.buildSelectedText(0, 0, text, &tooLong) && tooLong);
   std::string expected;
   for (int i = 0; i < 240; ++i) {
     activity.words[i] = {};

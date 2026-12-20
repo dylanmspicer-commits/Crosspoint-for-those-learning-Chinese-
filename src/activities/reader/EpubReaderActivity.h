@@ -22,6 +22,15 @@
 #include "util/VocabText.h"
 
 class EpubReaderActivity final : public ReaderActivity {
+#ifdef CROSSPOINT_CICHUANG
+  void finishReadingPage();
+  void trackReadingPage(const Page& page);
+  uint32_t readingBook = 0;
+  int readingSpine = -1;
+  int readingPage = -1;
+  uint32_t readingSince = 0;
+  unsigned readingChars = 0;
+#endif
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Section> section = nullptr;
   int currentSpineIndex = 0;

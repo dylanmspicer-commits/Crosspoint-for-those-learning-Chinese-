@@ -1,4 +1,7 @@
 #include "ActivityManager.h"
+#ifdef CROSSPOINT_CICHUANG
+#include "ReadingCompanion.h"
+#endif
 
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
@@ -150,6 +153,16 @@ void ActivityManager::loop() {
   }
 
   while (pendingAction != PendingAction::None) {
+#ifdef CROSSPOINT_CICHUANG
+    // A return to the book should keep an in-flight transfer alive.
+    const auto* nextScreen = pendingAction == PendingAction::Pop && !stackActivities.empty()
+                                 ? stackActivities.back().get()
+                                 : pendingActivity.get();
+    if (pendingAction != PendingAction::ReplaceForSleep && (!nextScreen || !nextScreen->isReaderActivity()) &&
+        !readingCompanion::pause()) {
+      return;
+    }
+#endif
     // The page turner's radio gives its heap back before the next screen allocates. Its teardown
     // can span loop passes and runs outside the render lock.
     if (pendingAction != PendingAction::ReplaceForSleep &&

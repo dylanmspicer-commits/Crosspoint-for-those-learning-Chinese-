@@ -48,6 +48,9 @@ struct ClippingResult {
   std::string text;
   // The sentence around a Chinese word picked for Look Up or Save Word; empty otherwise.
   std::string sentence;
+#ifdef CROSSPOINT_CICHUANG
+  bool previewRecorded = false;
+#endif
   uint16_t startPageOffset = 0;
   uint16_t endPageOffset = 0;
   uint16_t startWordIndex = 0;

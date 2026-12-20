@@ -1,4 +1,7 @@
 #include "DictionaryWordSelectActivity.h"
+#ifdef CROSSPOINT_CICHUANG
+#include "ReadingCompanion.h"
+#endif
 
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
@@ -76,6 +79,12 @@ void DictionaryWordSelectActivity::performLookup() {
       requestUpdate();
       return;
     }
+#ifdef CROSSPOINT_CICHUANG
+    if (!readingTitle.empty() && vocabSource.hasPosition() && !vocabSource.word.empty()) {
+      readingCompanion::record(readingBook, readingTitle, vocabSource.spineIndex, vocabSource.page,
+                               vocabSource.word, vocabSource.sentence);
+    }
+#endif
     startActivityForResult(std::move(activity), [this](const ActivityResult& result) {
       setResult(ActivityResult{result});
       finish();

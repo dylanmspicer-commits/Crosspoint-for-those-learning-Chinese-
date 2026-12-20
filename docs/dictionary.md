@@ -126,3 +126,36 @@ Each book has its own list of Chinese words you want to remember.
 A word is saved once per book. The list is stored with the book's highlights and moves or is deleted along with the book. Up to 2000 words per book on the X4 Pro and other ESP32-S3 devices, 500 on the X3 and X4.
 
 If your vocabulary list disappears after an interrupted deletion, reopen the book so the reader can try to restore the list from its backup.
+
+## X4 Pro reading history preview
+
+The experimental `x4pro-cichuang` build supports local reading history for the 词窗 Mac dictionary.
+Other builds keep their existing behavior. Pairing, battery use and timing still need tests on a physical X4 Pro.
+
+1. Back up the SD card. Build with `pio run -e x4pro-cichuang` and install that build on your X4 Pro.
+2. In 词窗 open Sync reader → First-time setup → Create pairing file. Save the six-digit code.
+   Copy `cichuang.txt` to the SD card root with a card reader. Keep it private.
+   Use the generated six digits, optionally followed by a newline. The reader rejects 123456.
+3. Turn off Bluetooth Page Turner and restart. Leave Home or an EPUB visible. Wi-Fi and USB Drive must be off.
+   On the Mac choose Sync via Bluetooth. Enter the code when macOS asks.
+   The reader advertises for 45 seconds at a time. It makes at most three attempts
+   within two minutes of the first attempt after boot. Wake it again to transfer later entries.
+   An interrupted transfer resumes from the last complete checkpoint on the Mac.
+   A remembered Mac can reconnect while the app runs. Only use trusted local networks for Wi-Fi transfer.
+4. To stop logging, remove the configuration file and restart. Forget the Bluetooth connection
+   on the Mac separately. Disable File Transfer when finished. Anyone with SD card access can read the files.
+
+The log includes book titles and the surrounding sentence when available.
+Matching Chinese definition previews stay in history after 450 ms. An explicit Look Up
+can also create a record when the full definition opens. Nested dictionary lookups are excluded.
+Highlight excerpts contain at most 200 UTF-8 bytes. Use Wi-Fi for full saved highlights
+and older saved words. Bluetooth transfers the reading log only. Page timing includes pauses
+and overlays. Pages with ideographs count from three seconds. Time is capped at five minutes per page.
+Character counts estimate the number of ideographs shown.
+Turn the page or leave the book to record time. A session groups events from one boot.
+
+The reader appends plaintext records to `/.crosspoint/clippings/reading.tsv`, even when the
+page turner prevents Bluetooth transfers. The log stops at 8 MiB. Removing a word, highlight
+or book leaves this history intact. To clear it, back it up and remove that file with the reader off,
+then disconnect Bluetooth in the dictionary to reset its import position. Previously imported
+records stay on the Mac. Treat the log, configuration file and exported backups as private.

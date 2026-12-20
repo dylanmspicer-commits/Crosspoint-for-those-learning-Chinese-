@@ -1,3 +1,6 @@
+#ifdef CROSSPOINT_CICHUANG
+#include "ReadingCompanion.h"
+#endif
 #include <Arduino.h>
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
@@ -472,7 +475,12 @@ void enterDeepSleep(bool fromTimeout = false) {
 
   // Stop Bluetooth before plugin delivery can start WiFi; a timeout defers delivery.
   deepSleepInProgress = true;
-  const bool bluetoothStopped = bleturner::beforeSleep(2000);
+#ifdef CROSSPOINT_CICHUANG
+  const bool syncStopped = readingCompanion::stop();
+#else
+  constexpr bool syncStopped = true;
+#endif
+  const bool bluetoothStopped = bleturner::beforeSleep(2000) && syncStopped;
   if (!bluetoothStopped) LOG_ERR("SLP", "Bluetooth did not stop; deferring sleep-event delivery");
   deliverSleepPluginEvents(bluetoothStopped);
 
@@ -686,6 +694,9 @@ void setup() {
   // timestamps, loan-expiry checks).
   trustedtime::init();
   bleturner::begin(pageturner::host, SETTINGS.ble);
+#ifdef CROSSPOINT_CICHUANG
+  if (!recoveryFirmwareMode) readingCompanion::begin();
+#endif
 
   // Brightness and warmth are always restored. A normal wake starts with the
   // light off unless Restore Light on Wake is enabled; silent maintenance
@@ -864,6 +875,11 @@ void loop() {
   scene.pageShown = homeShown || remoteContext;
   scene.storageBusy = activityManager.requiresExclusiveStorageLoop();
   scene.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
+#ifdef CROSSPOINT_CICHUANG
+  const bool canSync = (homeShown || activityManager.isForegroundReader()) && !scene.storageBusy &&
+                       !scene.wifiOn && !SETTINGS.ble.enabled;
+  readingCompanion::tick(canSync, [] { powerManager.setPowerSaving(false); });
+#endif
   const bool remoteActed = bleturner::tick(scene);
 
   if (activityManager.requiresExclusiveStorageLoop()) {
@@ -1103,7 +1119,11 @@ void loop() {
     powerManager.setPowerSaving(false);  // Make sure we're at full performance when skipLoopDelay is requested
     yield();                             // Give FreeRTOS a chance to run tasks, but return immediately
   } else {
-    if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !pageturner::holdsCpu.load()) {
+    bool holdClock = pageturner::holdsCpu.load();
+#ifdef CROSSPOINT_CICHUANG
+    holdClock = holdClock || readingCompanion::active();
+#endif
+    if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !holdClock) {
       // If we've been inactive for a while, increase the delay to save power
       powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
       // Sleep in short slices and wake the poll as soon as a button contact closes.

@@ -6,6 +6,9 @@
 #include <Logging.h>
 
 #include "ClippingStore.h"
+#ifdef CROSSPOINT_CICHUANG
+#include "ProtectedPaths.h"
+#endif
 #include "util/BookCacheUtils.h"
 #include "util/TaskWatchdog.h"
 
@@ -776,6 +779,9 @@ void WebDAVHandler::urlEncodePath(const String& path, String& out) const {
 }
 
 bool WebDAVHandler::isProtectedPath(const String& path) const {
+#ifdef CROSSPOINT_CICHUANG
+  if (protectedpaths::isSensitivePath(path.c_str())) return true;
+#endif
   // Check every segment of the path, not just the last one.
   // This prevents access to e.g. /.hidden/somefile or /System Volume Information/foo
   int start = 0;

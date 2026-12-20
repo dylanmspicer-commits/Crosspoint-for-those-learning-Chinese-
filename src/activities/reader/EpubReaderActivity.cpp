@@ -1,4 +1,7 @@
 #include "EpubReaderActivity.h"
+#ifdef CROSSPOINT_CICHUANG
+#include "ReadingCompanion.h"
+#endif
 
 #include <BlePageTurner.h>
 #include <Epub/Page.h>
@@ -237,6 +240,9 @@ EpubReaderActivity::~EpubReaderActivity() {
 
   section.reset();
   CLIPPINGS.unload();
+#ifdef CROSSPOINT_CICHUANG
+  finishReadingPage();
+#endif
   VOCAB.clearBook();
   if (pendingReadFolderMove && epub) {
     const std::string srcPath = epub->getPath();
@@ -322,6 +328,9 @@ bool EpubReaderActivity::loadBook() {
     LOG_ERR("CLIP", "Failed to load clippings for %s", epub->getPath().c_str());
   }
   VOCAB.setBook(epub->getPath());
+#ifdef CROSSPOINT_CICHUANG
+  readingBook = std::hash<std::string>{}(epub->getPath());
+#endif
   return true;
 }
 
@@ -522,6 +531,11 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
     requestUpdate();
     return;
   }
+#ifdef CROSSPOINT_CICHUANG
+  if (readingCompanion::enabled()) {
+    activity->setReadingSource(readingBook, context.bookTitle, context.spineIndex, context.pageNumber);
+  }
+#endif
   startActivityForResult(std::move(activity), [this, savedIndex, context = std::move(context)](const auto& result) {
     if (result.isCancelled) {
       requestUpdate();
@@ -569,6 +583,11 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
       }
       // Lets Save Word on the definition page keep where the word was found.
       if (vocabText::hasIdeograph(clipping.text)) lookup->setVocabSource(vocabEntryFor(clipping, context));
+#ifdef CROSSPOINT_CICHUANG
+      if (readingCompanion::enabled() && !clipping.previewRecorded) {
+        lookup->setReadingBook(readingBook, context.bookTitle);
+      }
+#endif
       startActivityForResult(std::move(lookup), [this](const ActivityResult& result) {
         // A long-press lookup returns to reading; button lookups go back to word selection.
         if (!result.isCancelled && !lookupStartedByTouch) openDictionaryWordSelect();
@@ -676,6 +695,10 @@ void EpubReaderActivity::saveClipping(const ClippingResult& clipping, const Clip
                             text, context.layoutSignature, clipping.startOffset, clipping.endOffset);
   bool exported = false;
   if (addResult == ClippingStore::AddResult::Added) {
+#ifdef CROSSPOINT_CICHUANG
+    readingCompanion::record(readingBook, context.bookTitle, context.spineIndex, startPage, readingCompanion::HIGHLIGHT,
+                             clipping.text);
+#endif
     exported = ClippingsManager::saveClipping(context.bookTitle, context.author, context.chapterTitle, startPage + 1,
                                               clipping.text, note);
   }
@@ -1488,6 +1511,9 @@ bool EpubReaderActivity::launchKOReaderSync() {
       GfxRenderer::FrameBufferLoan loan(renderer);
       localKoPos = ProgressMapper::toSavedProgress(epub, localPos);
     }
+#ifdef CROSSPOINT_CICHUANG
+    finishReadingPage();
+#endif
     // The destructor can no longer save the back-stack once epub is gone.
     if (footnoteDepth > 0) saveLinkStack();
     epub.reset();
@@ -2177,6 +2203,40 @@ void EpubReaderActivity::rememberCurrentContentOffset() {
   }
 }
 
+#ifdef CROSSPOINT_CICHUANG
+void EpubReaderActivity::finishReadingPage() {
+  if (readingPage < 0 || !epub) return;
+  const unsigned elapsed = std::min<unsigned>((millis() - readingSince) / 1000, 300);
+  if (readingChars && elapsed >= 3) {
+    readingCompanion::record(readingBook, epub->getTitle(), readingSpine, readingPage, "", "", readingChars, elapsed);
+  }
+  readingPage = -1;
+}
+
+void EpubReaderActivity::trackReadingPage(const Page& page) {
+  if (!readingCompanion::enabled() || !section || section->currentPage < 0) return;
+  if (readingPage == section->currentPage && readingSpine == currentSpineIndex) return;
+  finishReadingPage();
+  readingPage = section->currentPage;
+  readingSpine = currentSpineIndex;
+  readingSince = millis();
+  readingChars = 0;
+  for (const auto& element : page.elements) {
+    if (element->getTag() != TAG_PageLine) continue;
+    const auto& block = static_cast<const PageLine&>(*element).getBlock();
+    if (!block || !block->valid()) continue;
+    for (uint16_t i = 0; i < block->wordCount(); ++i) {
+      const char* text = block->wordText(i);
+      if (!text) continue;
+      const std::string_view token(text);
+      for (size_t j = 0; j < token.size();) {
+        if (wordDetect::isIdeograph(wordDetect::nextCodepoint(token, j))) ++readingChars;
+      }
+    }
+  }
+}
+#endif
+
 void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int orientedMarginTop,
                                         const int orientedMarginRight, const int orientedMarginBottom,
                                         const int orientedMarginLeft) {
@@ -2184,6 +2244,9 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const int fontId = SETTINGS.getReaderFontId();
   ImageBlock::clearRenderFailures();
 
+#ifdef CROSSPOINT_CICHUANG
+  trackReadingPage(*page);
+#endif
   struct PxcSlotGuard {
     ~PxcSlotGuard() { ImageBlock::releaseRenderCache(); }
   } pxcSlotGuard;

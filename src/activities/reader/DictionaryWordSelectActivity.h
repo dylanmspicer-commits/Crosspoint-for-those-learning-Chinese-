@@ -28,6 +28,13 @@ class DictionaryWordSelectActivity final : public Activity {
   // Where the looked-up word was found, for Save Word on the definition page.
   void setVocabSource(vocabText::Entry source) { vocabSource = std::move(source); }
 
+#ifdef CROSSPOINT_CICHUANG
+  void setReadingBook(uint32_t book, const std::string& title) {
+    readingBook = book;
+    readingTitle = vocabText::sanitize(title, 96);
+    if (readingTitle.empty()) readingTitle = "EPUB";
+  }
+#endif
   void onEnter() override;
   void loop() override;
   void render(RenderLock&&) override;
@@ -42,6 +49,10 @@ class DictionaryWordSelectActivity final : public Activity {
   const int marginTop;
   int fontId = 0;
 
+#ifdef CROSSPOINT_CICHUANG
+  uint32_t readingBook = 0;
+  std::string readingTitle;
+#endif
   std::string lookupText;
   vocabText::Entry vocabSource;
   bool lookupPending = false;

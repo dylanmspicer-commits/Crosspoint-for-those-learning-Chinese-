@@ -1,4 +1,7 @@
 #include "ClipSelectionActivity.h"
+#ifdef CROSSPOINT_CICHUANG
+#include "ReadingCompanion.h"
+#endif
 
 #include <Arduino.h>
 #include <FontCacheManager.h>
@@ -487,6 +490,9 @@ void ClipSelectionActivity::confirmSelection(const ClippingResult::Action action
     return;
   }
 
+#ifdef CROSSPOINT_CICHUANG
+  if (action == Action::Lookup) recordPreview(true);
+#endif
   if (action == Action::Remove) {
     static constexpr StrId OPTIONS[] = {StrId::STR_CANCEL, StrId::STR_DELETE};
     actionPopup.show(StrId::STR_DELETE_CLIPPING_CONFIRM, OPTIONS, 2, 0, [this](const int choice) {
@@ -515,6 +521,10 @@ void ClipSelectionActivity::confirmSelection(const ClippingResult::Action action
     // Search with the characters alone: punctuation attached to them is not part of the word.
     if (selectionIdeographs(first, last, result.text)) result.sentence = sentenceAround(first, last);
   }
+#ifdef CROSSPOINT_CICHUANG
+  result.previewRecorded = previewRecorded && std::minmax(rangeStart, selected) ==
+                                                 std::minmax(previewRangeStart, previewSelected);
+#endif
   result.startPageOffset = words[first].pageOffset;
   result.endPageOffset = words[last].pageOffset;
   result.startWordIndex = words[first].pageWordIndex;
@@ -566,7 +576,33 @@ void ClipSelectionActivity::loopButtons() {
   pendingButtonCount -= processed;
 }
 
+#ifdef CROSSPOINT_CICHUANG
+void ClipSelectionActivity::setReadingSource(uint32_t book, const std::string& title, uint16_t spine, uint16_t page) {
+  readingBook = book;
+  readingTitle = vocabText::sanitize(title, 96);
+  if (readingTitle.empty()) readingTitle = "EPUB";
+  readingSpine = spine;
+  readingPage = page;
+}
+
+void ClipSelectionActivity::recordPreview(const bool immediate) {
+  if (!recordPending || readingTitle.empty() || rangeStart < 0 || !wordCount) return;
+  if (!immediate && (touchDragSelecting || millis() - previewBegan < 450)) return;
+  if (std::minmax(rangeStart, selected) != std::minmax(previewRangeStart, previewSelected)) return;
+  recordPending = false;
+  const int first = std::min(rangeStart, selected);
+  const int last = std::max(rangeStart, selected);
+  std::string word;
+  if (!selectionIdeographs(first, last, word)) return;
+  previewRecorded = readingCompanion::record(readingBook, readingTitle, readingSpine,
+                                             readingPage + words[first].pageOffset, word, sentenceAround(first, last));
+}
+#endif
+
 void ClipSelectionActivity::loop() {
+#ifdef CROSSPOINT_CICHUANG
+  recordPreview(false);
+#endif
   if (wordCount == 0 && !actionPopup.isActive()) {
     cancel();
     return;
@@ -795,6 +831,10 @@ void ClipSelectionActivity::syncPreview() {
 }
 
 void ClipSelectionActivity::refreshPreview() {
+#ifdef CROSSPOINT_CICHUANG
+  recordPending = false;
+  previewRecorded = false;
+#endif
   preview.clear();
   previewWidth = 0;
   previewRangeStart = rangeStart;
@@ -834,6 +874,10 @@ void ClipSelectionActivity::refreshPreview() {
       dictionaryPreview::summary(definition, entryWord, DICTIONARY_PLAIN_HEADWORD_MARKER, DICTIONARY_SECTION_MARKER);
   renderer.prewarmFallbackText(font, definition.c_str());
   preview = renderer.wrappedText(font, definition.c_str(), maxWidth, dictionaryPreview::MAX_LINES);
+#ifdef CROSSPOINT_CICHUANG
+  previewBegan = millis();
+  recordPending = !preview.empty();
+#endif
   for (const auto& line : preview) previewWidth = std::max(previewWidth, renderer.getTextWidth(font, line.c_str()));
 }
 

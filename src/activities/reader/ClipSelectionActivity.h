@@ -38,6 +38,9 @@ class ClipSelectionActivity final : public Activity {
                         std::span<const std::unique_ptr<Page>> borrowedPages, int marginLeft, int marginTop,
                         Selection selection, int initialX = -1, int initialY = -1);
 
+#ifdef CROSSPOINT_CICHUANG
+  void setReadingSource(uint32_t book, const std::string& title, uint16_t spine, uint16_t page);
+#endif
   void onEnter() override;
   void loop() override;
   void render(RenderLock&&) override;
@@ -45,6 +48,16 @@ class ClipSelectionActivity final : public Activity {
   bool handleHomeGesture() override;
 
  private:
+#ifdef CROSSPOINT_CICHUANG
+  void recordPreview(bool immediate);
+  std::string readingTitle;
+  uint32_t readingBook = 0;
+  uint32_t previewBegan = 0;
+  uint16_t readingSpine = 0;
+  uint16_t readingPage = 0;
+  bool recordPending = false;
+  bool previewRecorded = false;
+#endif
   struct WordBox {
     int16_t x = 0;
     int16_t y = 0;

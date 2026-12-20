@@ -20,7 +20,7 @@ final class Reader: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationD
     var automatic: Timer?
     var retries = 0
     var lastURL: URL!
-    let dictionaryDigest = "3af0a1ea9790b13074f62075504aa873964d6280c2a4c26e8473969e89b99772"
+    let dictionaryDigest = "7104db7be1ea28074404b841294840cac4dd0cfa5c7a0dc9a6c77d2473900f30"
 
     // Only the matching offline HTML receives the Bluetooth and save-panel bridge.
     func verified(_ url: URL) -> Data? {

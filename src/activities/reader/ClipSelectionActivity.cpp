@@ -15,6 +15,8 @@
 #include <climits>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
+#include <numeric>
 
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
@@ -201,7 +203,8 @@ void ClipSelectionActivity::selectDictionaryWord(const int hit) {
   }
   std::vector<const char*> texts;
   texts.reserve(candidates.size());
-  for (const auto& candidate : candidates) texts.push_back(candidate.text.c_str());
+  const auto asText = [](const wordDetect::Candidate& candidate) { return candidate.text.c_str(); };
+  std::transform(candidates.begin(), candidates.end(), std::back_inserter(texts), asText);
   auto found = makeUniqueNoThrow<bool[]>(texts.size());
   if (!found || !dictionaries.hasHeadwords(texts.data(), texts.size(), found.get())) return;
   const std::vector<bool> hits(found.get(), found.get() + texts.size());
@@ -878,7 +881,10 @@ void ClipSelectionActivity::refreshPreview() {
   previewBegan = millis();
   recordPending = !preview.empty();
 #endif
-  for (const auto& line : preview) previewWidth = std::max(previewWidth, renderer.getTextWidth(font, line.c_str()));
+  const auto widerLine = [&](int width, const std::string& line) {
+    return std::max(width, renderer.getTextWidth(font, line.c_str()));
+  };
+  previewWidth = std::accumulate(preview.begin(), preview.end(), 0, widerLine);
 }
 
 std::string ClipSelectionActivity::sentenceAround(const int first, const int last) const {
@@ -951,8 +957,10 @@ selectionGeometry::Toolbar ClipSelectionActivity::toolbar() const {
   const int line = renderer.getLineHeight(font);
   const auto actions = selectionActions();
   const int count = static_cast<int>(actions.size());
-  int labelWidth = 0;
-  for (const auto action : actions) labelWidth = std::max(labelWidth, renderer.getTextWidth(font, actionLabel(action)));
+  const auto widerLabel = [&](int width, Action action) {
+    return std::max(width, renderer.getTextWidth(font, actionLabel(action)));
+  };
+  const int labelWidth = std::accumulate(actions.begin(), actions.end(), 0, widerLabel);
   const int buttonsWidth = count * (labelWidth + padding * 2) + padding * (count + 1);
   const int width = std::min(safe.width, std::max(buttonsWidth, previewWidth + padding * 4));
   const int lines = labelWidth > (width - padding * (count + 1)) / count ? 2 : 1;

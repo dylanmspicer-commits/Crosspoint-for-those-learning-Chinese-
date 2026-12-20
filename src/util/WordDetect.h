@@ -1,7 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -121,6 +123,14 @@ inline TokenShape shapeOf(const std::string_view text) {
   return shape;
 }
 
+inline std::vector<TokenShape> shapesOf(const std::vector<Token>& tokens) {
+  std::vector<TokenShape> shapes;
+  shapes.reserve(tokens.size());
+  const auto shape = [](const Token& token) { return shapeOf(token.text); };
+  std::transform(tokens.begin(), tokens.end(), std::back_inserter(shapes), shape);
+  return shapes;
+}
+
 struct ByteRange {
   size_t begin = 0;
   size_t end = 0;
@@ -168,9 +178,7 @@ inline std::string ideographText(const std::vector<Token>& tokens) {
 inline std::vector<Candidate> candidates(const std::vector<Token>& run, const size_t hit) {
   std::vector<Candidate> out;
   if (hit >= run.size()) return out;
-  std::vector<TokenShape> shapes;
-  shapes.reserve(run.size());
-  for (const auto& token : run) shapes.push_back(shapeOf(token.text));
+  const auto shapes = shapesOf(run);
   if (shapes[hit].ideograph.empty()) return out;
 
   // How far the run reaches on each side of the hit before a non-ideograph token

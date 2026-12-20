@@ -5,7 +5,9 @@
 #include <Memory.h>
 #include <TxtToHtml.h>
 
+#include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <vector>
 
 #include "CrossPointSettings.h"
@@ -22,7 +24,8 @@ void DictionarySet::discoverOrdered(std::vector<DictionaryEntry>& out) {
 void DictionarySet::saveOrder(const std::vector<DictionaryEntry>& ordered) {
   std::vector<std::string> names;
   names.reserve(ordered.size());
-  for (const auto& entry : ordered) names.push_back(entry.name);
+  const auto nameOf = [](const DictionaryEntry& entry) -> const std::string& { return entry.name; };
+  std::transform(ordered.begin(), ordered.end(), std::back_inserter(names), nameOf);
   const std::string joined = dictionaryOrder::join(names, sizeof(SETTINGS.dictionaryOrder));
   strncpy(SETTINGS.dictionaryOrder, joined.c_str(), sizeof(SETTINGS.dictionaryOrder) - 1);
   SETTINGS.dictionaryOrder[sizeof(SETTINGS.dictionaryOrder) - 1] = '\0';
@@ -65,10 +68,8 @@ bool DictionarySet::open(const char* setting) {
 }
 
 bool DictionarySet::needsIndex() {
-  for (size_t i = 0; i < count; ++i) {
-    if (dictionaries[i]->needsIndex()) return true;
-  }
-  return false;
+  const auto needsBuild = [](const auto& dictionary) { return dictionary->needsIndex(); };
+  return std::any_of(dictionaries.begin(), dictionaries.begin() + count, needsBuild);
 }
 
 bool DictionarySet::buildIndex(void (*yieldFn)(void*), void* ctx, Dictionary::IndexResult* outResult) {
@@ -152,13 +153,14 @@ bool DictionarySet::lookup(const char* word, std::string& definitionOut, std::st
 }
 
 bool DictionarySet::lookupFirst(const char* word, std::string& definitionOut, std::string& matchedHeadwordOut) {
-  for (size_t i = 0; i < count; ++i) {
-    if (dictionaries[i]->lookup(word, definitionOut, matchedHeadwordOut)) {
-      lastHtml = dictionaries[i]->definitionsAreHtml();
-      return true;
-    }
-  }
-  return false;
+  const auto matches = [&](const auto& dictionary) {
+    return dictionary->lookup(word, definitionOut, matchedHeadwordOut);
+  };
+  const auto end = dictionaries.begin() + count;
+  const auto found = std::find_if(dictionaries.begin(), end, matches);
+  if (found == end) return false;
+  lastHtml = (*found)->definitionsAreHtml();
+  return true;
 }
 
 bool DictionarySet::hasHeadwords(const char* const* words, const size_t wordCount, bool* found) {

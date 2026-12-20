@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <string_view>
 
 #include "CrossPointSettings.h"
@@ -240,7 +241,7 @@ bool DictionaryDefinitionActivity::layoutHtmlPages(Definition& next) {
                                     static_cast<uint16_t>(body.height), partPages)) {
         return false;
       }
-      for (auto& page : partPages) gathered.push_back(std::move(page));
+      std::move(partPages.begin(), partPages.end(), std::back_inserter(gathered));
       partPages.clear();
       return true;
     });

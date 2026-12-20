@@ -125,10 +125,9 @@ inline std::vector<Entry> parse(const std::string_view text) {
 }
 
 inline bool contains(const std::string_view text, const std::string_view word) {
-  for (const auto& entry : parse(text)) {
-    if (entry.word == word) return true;
-  }
-  return false;
+  const auto entries = parse(text);
+  const auto matches = [word](const Entry& entry) { return entry.word == word; };
+  return std::any_of(entries.begin(), entries.end(), matches);
 }
 
 // One-line summary of a plain-text definition: its first two lines of content,
@@ -172,9 +171,7 @@ inline std::vector<bool> markSavedWords(const std::vector<wordDetect::Token>& to
                                         const size_t maxChars) {
   std::vector<bool> marked(tokens.size(), false);
   if (saved.empty() || maxChars == 0) return marked;
-  std::vector<wordDetect::TokenShape> shapes;
-  shapes.reserve(tokens.size());
-  for (const auto& token : tokens) shapes.push_back(wordDetect::shapeOf(token.text));
+  const auto shapes = wordDetect::shapesOf(tokens);
   std::string candidate;
   candidate.reserve(maxChars * 4);
   for (size_t i = 0; i < tokens.size(); ++i) {

@@ -5,6 +5,7 @@
 #include <common/FsApiConstants.h>
 
 #include <algorithm>
+#include <numeric>
 
 #include "ClippingStore.h"
 #include "util/DictionarySet.h"
@@ -19,9 +20,8 @@ constexpr char VOCAB_DIR[] = "/.crosspoint/clippings";
 std::string_view wordOf(const std::string_view line) { return line.substr(0, line.find('\t')); }
 
 size_t codepointCount(const std::string_view text) {
-  size_t count = 0;
-  for (const char c : text) count += (static_cast<unsigned char>(c) & 0xC0) != 0x80;
-  return count;
+  const auto startsCodepoint = [](unsigned char c) { return (c & 0xC0) != 0x80; };
+  return std::count_if(text.begin(), text.end(), startsCodepoint);
 }
 }  // namespace
 
@@ -182,10 +182,10 @@ bool VocabStore::removeAt(const size_t index) {
     if (!readOk || removed.empty()) return false;
   }
   bool writeOk = true;
-  bool skipped = false;
   {
     HalFile out = Storage.open(tmp.c_str(), O_WRITE | O_CREAT | O_TRUNC);
     if (!out) return false;
+    bool skipped = false;
     size_t current = 0;
     const bool readOk = forEachLine([&](const std::string_view line, uint32_t) {
       if (!wordOf(line).empty() && current++ == index) {
@@ -218,8 +218,8 @@ bool VocabStore::removeAt(const size_t index) {
   if (!Storage.remove(backup.c_str())) LOG_ERR("VOCAB", "Cannot clean up %s", backup.c_str());
   const auto at = std::lower_bound(words.begin(), words.end(), removed);
   if (!stillListed && at != words.end() && *at == removed) words.erase(at);
-  longestChars = 0;
-  for (const auto& word : words) longestChars = std::max(longestChars, codepointCount(word));
+  const auto longer = [](size_t length, const std::string& word) { return std::max(length, codepointCount(word)); };
+  longestChars = std::accumulate(words.begin(), words.end(), size_t{0}, longer);
   return true;
 }
 

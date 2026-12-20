@@ -13,7 +13,7 @@ for arch in arm64 x86_64; do
 done
 exe="$app/Contents/MacOS/Cichuang"
 xcrun lipo -create "$work/arm64" "$work/x86_64" -output "$exe"
-xcrun lipo -verify_arch arm64 x86_64 "$exe"
+xcrun lipo "$exe" -verify_arch arm64 x86_64
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 "$exe" --self-test

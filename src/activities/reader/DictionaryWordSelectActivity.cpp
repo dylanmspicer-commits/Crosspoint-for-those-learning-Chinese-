@@ -81,8 +81,8 @@ void DictionaryWordSelectActivity::performLookup() {
     }
 #ifdef CROSSPOINT_CICHUANG
     if (!readingTitle.empty() && vocabSource.hasPosition() && !vocabSource.word.empty()) {
-      readingCompanion::record(readingBook, readingTitle, vocabSource.spineIndex, vocabSource.page,
-                               vocabSource.word, vocabSource.sentence);
+      readingCompanion::record(readingBook, readingTitle, vocabSource.spineIndex, vocabSource.page, vocabSource.word,
+                               vocabSource.sentence);
     }
 #endif
     startActivityForResult(std::move(activity), [this](const ActivityResult& result) {

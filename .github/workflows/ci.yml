@@ -34,7 +34,8 @@ jobs:
           git diff --exit-code || (echo "Please run 'bin/clang-format-fix' to fix formatting issues" && exit 1)
 
   cppcheck:
-    runs-on: ubuntu-latest
+    # The PlatformIO cppcheck binary needs libpcre3, which is available on Ubuntu 24.04.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
         with:
@@ -175,6 +176,23 @@ jobs:
         with:
           name: ${{ matrix.asset }}
           path: .pio/build/${{ matrix.env }}/firmware.bin
+          if-no-files-found: error
+
+  mac-client:
+    name: Build Cichuang for macOS
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compile, verify and test the universal Mac client
+        run: bash tools/cichuang-mac/build.sh
+      - name: Upload the Mac client
+        uses: actions/upload-artifact@v6
+        with:
+          name: Cichuang-Mac
+          path: tools/cichuang-mac/Cichuang-Mac.zip
           if-no-files-found: error
 
   unit-tests:

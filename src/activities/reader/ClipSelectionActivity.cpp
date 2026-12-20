@@ -522,8 +522,8 @@ void ClipSelectionActivity::confirmSelection(const ClippingResult::Action action
     if (selectionIdeographs(first, last, result.text)) result.sentence = sentenceAround(first, last);
   }
 #ifdef CROSSPOINT_CICHUANG
-  result.previewRecorded = previewRecorded && std::minmax(rangeStart, selected) ==
-                                                 std::minmax(previewRangeStart, previewSelected);
+  result.previewRecorded =
+      previewRecorded && std::minmax(rangeStart, selected) == std::minmax(previewRangeStart, previewSelected);
 #endif
   result.startPageOffset = words[first].pageOffset;
   result.endPageOffset = words[last].pageOffset;

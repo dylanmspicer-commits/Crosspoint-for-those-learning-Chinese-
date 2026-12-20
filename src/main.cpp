@@ -876,8 +876,8 @@ void loop() {
   scene.storageBusy = activityManager.requiresExclusiveStorageLoop();
   scene.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
 #ifdef CROSSPOINT_CICHUANG
-  const bool canSync = (homeShown || activityManager.isForegroundReader()) && !scene.storageBusy &&
-                       !scene.wifiOn && !SETTINGS.ble.enabled;
+  const bool canSync = (homeShown || activityManager.isForegroundReader()) && !scene.storageBusy && !scene.wifiOn &&
+                       !SETTINGS.ble.enabled;
   readingCompanion::tick(canSync, [] { powerManager.setPowerSaving(false); });
 #endif
   const bool remoteActed = bleturner::tick(scene);

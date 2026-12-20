@@ -12,10 +12,12 @@
 // match, so the stores' temp/backup siblings are covered too.
 namespace protectedpaths {
 
-inline constexpr const char* SENSITIVE_FILES[] = {"/.crosspoint/wifi.json", "/.crosspoint/opds.json",
-                                                  "/.crosspoint/koreader.json",
+inline constexpr const char* SENSITIVE_FILES[] = {
+    "/.crosspoint/wifi.json",
+    "/.crosspoint/opds.json",
+    "/.crosspoint/koreader.json",
 #ifdef CROSSPOINT_CICHUANG
-                                                  "/cichuang.txt",
+    "/cichuang.txt",
 #endif
 };
 

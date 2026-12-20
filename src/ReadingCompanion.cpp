@@ -225,7 +225,8 @@ void tick(const bool allowed, void (*boost)()) {
 }
 
 bool record(const uint32_t book, const std::string_view title, const uint16_t spine, const uint16_t page,
-            const std::string_view word, const std::string_view sentence, const unsigned chars, const unsigned seconds) {
+            const std::string_view word, const std::string_view sentence, const unsigned chars,
+            const unsigned seconds) {
   if (!enabled()) return false;
   const auto heap = HalMemory::getDefaultHeap();
   if (heap.freeBytes < 4096 || heap.largestBlockBytes < 1024) return false;
